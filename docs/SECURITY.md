@@ -1,0 +1,42 @@
+# Supabase security verification
+
+No working database was contacted or changed. No credentials are recorded here.
+
+## Confirmed locally
+
+- `.env` is ignored and not tracked. Source, Git history and exported web bundle
+  scans found no recognized service_role/secret keys or database password URLs.
+  The scan is a detector, not a proof against every possible secret format.
+- Build/start checks reject private keys in public Expo configuration. Runtime
+  accepts only anon JWTs or Supabase publishable keys. This is unit tested.
+- Cloud writes check returned errors, retain failed operations for retry and scope
+  trip deletion to the signed-in user's ID. Local account snapshots are separated.
+- SQL migrations enable/force RLS on profiles, fixed_expenses and trips. Owner
+  guards are restrictive to protect against permissive legacy policies.
+- An optional receipts migration defines a private bucket with both owner and
+  user-prefix checks. It prepares security; it does not implement a receipts UI.
+
+`npm run test:security` boots a new temporary PostgreSQL instance with two fixture
+users and authenticated/anonymous roles. Positive own-user controls and negative
+cross-user read/insert/update/delete checks cover trip expenses, profiles, fixed
+expenses and receipt objects. Spoofed ownership, missing JWT claims and anonymous
+access are denied, including in the presence of a legacy broad storage policy.
+
+These are SQL fixtures in `auth.users`, not accounts created through Supabase
+Auth. The test uses a fixture `auth.uid()` and storage schema. It verifies SQL
+authorization behavior, not actual GoTrue JWT issuance or Storage HTTP behavior.
+
+## Not confirmed remotely
+
+Actual deployed schema, grants, RLS, bucket privacy, Storage HTTP authorization,
+Auth redirect URLs, JWT validation and signed URLs remain unverified. SQL files
+in Git do not establish that any policy is applied in Supabase.
+
+Docker/Supabase CLI and a designated test Supabase project were unavailable.
+Complete HTTP tests must use local Supabase or a separate test project with two
+real Auth users: verify each user's own CRUD succeeds, all foreign ownership
+attempts fail, and anonymous access returns no private data. Never run these
+tests against working user records. Review compatibility with existing deployed
+tables and policies before applying migrations; these files assume the documented
+schema. No custom backend endpoint exists in this repository; browser sync relies
+on Supabase Auth JWTs and database RLS, whose deployed configuration remains open.
