@@ -6,6 +6,7 @@ function jwtRole(value) {
     catch { return null; }
 }
 function containsPrivateCredential(text) {
+    if (/(?:github_pat_|ghp_)[A-Za-z0-9_]{20,}/.test(text)) return true;
     if (/sb_secret_[A-Za-z0-9_-]{10,}/.test(text)) return true;
     if (/postgres(?:ql)?:\/\/[^\s:/]+:[^\s@]+@/.test(text)) return true;
     return (text.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g) || []).some(token => jwtRole(token) === 'service_role');
@@ -19,7 +20,7 @@ if (fs.existsSync('.env')) {
     }
 }
 for (const [name, value] of Object.entries(envValues)) {
-    if (name.startsWith('EXPO_PUBLIC_') && (containsPrivateCredential(value || '') || /SECRET|SERVICE_ROLE|PASSWORD|DATABASE_URL/.test(name))) failures.push('Unsafe public environment variable (value suppressed).');
+    if (name.startsWith('EXPO_PUBLIC_') && (containsPrivateCredential(value || '') || /SECRET|SERVICE_ROLE|PASSWORD|DATABASE_URL|GITHUB_TOKEN|TESTER_CODE/.test(name))) failures.push('Unsafe public environment variable (value suppressed).');
 }
 const tracked = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8' });
 if (tracked.status !== 0) failures.push('Git scan unavailable.');
@@ -27,7 +28,7 @@ for (const file of (tracked.stdout || '').split('\0').filter(Boolean)) {
     if (/^\.env(?:\.|$)/.test(file) && file !== '.env.example') failures.push(`Environment file tracked in Git: ${file}`);
     if (fs.existsSync(file) && fs.statSync(file).isFile() && containsPrivateCredential(fs.readFileSync(file, 'utf8'))) failures.push(`Potential private credential in tracked file: ${file}`);
 }
-for (const directory of ['src', 'app', 'supabase', 'scripts']) {
+for (const directory of ['src', 'app', 'supabase', 'scripts', 'server', 'api']) {
     if (!fs.existsSync(directory)) continue;
     function scanSource(folder) {
         for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {

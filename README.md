@@ -73,3 +73,7 @@ before applying any SQL. No migration has been applied to the working project.
   separate Supabase/native environment for end-to-end verification.
 
 See [verification results](docs/VERIFICATION.md) and [Codex Cloud setup](docs/CLOUD_SETUP.md).
+
+The test site's [Feedback inbox](docs/FEEDBACK.md) supports reports and replies.
+It requires separate server-only GitHub configuration; local expense mode needs
+no changes. Until configured, sending is explicitly unavailable.

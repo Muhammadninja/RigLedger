@@ -6,7 +6,7 @@ export default tseslint.config(
     ...tseslint.configs.recommended,
     {
         files: ['**/*.{js,cjs,mjs,ts,tsx}'],
-        languageOptions: { globals: { process: 'readonly', module: 'readonly', exports: 'readonly', global: 'readonly', setImmediate: 'readonly', __filename: 'readonly', require: 'readonly', __dirname: 'readonly', globalThis: 'readonly', fetch: 'readonly', window: 'readonly', document: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', console: 'readonly', Buffer: 'readonly', URL: 'readonly' } },
+        languageOptions: { globals: { Request: 'readonly', Response: 'readonly', AbortSignal: 'readonly', process: 'readonly', module: 'readonly', exports: 'readonly', global: 'readonly', setImmediate: 'readonly', __filename: 'readonly', require: 'readonly', __dirname: 'readonly', globalThis: 'readonly', fetch: 'readonly', window: 'readonly', document: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', console: 'readonly', Buffer: 'readonly', URL: 'readonly' } },
         rules: {
             '@typescript-eslint/no-explicit-any': 'off',
             '@typescript-eslint/no-require-imports': 'off',

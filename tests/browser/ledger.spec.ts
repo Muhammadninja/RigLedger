@@ -201,3 +201,39 @@ test('expenses card has comfortable spacing in empty and populated states', asyn
     await card.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `test-results/${test.info().project.name}-expenses-populated.png` });
 });
+
+test('feedback submits once, preserves failed text, reloads its conversation, and shows team replies', async ({ page, context }) => {
+    let sent = 0; let fail = true;
+    const messages = [{ id: 0, author: 'You', text: 'Test feedback', date: '2026-10-12T12:00:00Z' }, { id: 1, author: 'Team', text: 'Thanks, we are checking this.', date: '2026-10-12T13:00:00Z' }];
+    await context.route('**/api/feedback*', async route => {
+        if (route.request().method() === 'GET') return route.fulfill({ json: route.request().url().includes('ticket=') ? { status: 'open', messages } : { enabled: true } });
+        if (fail) return route.fulfill({ status: 502, json: { error: 'Test network failure. Please retry.' } });
+        sent++; await route.fulfill({ json: { id: 7, token: 'test-receipt-only', title: '[Feedback: bug] Test issue' } });
+    });
+    await page.getByText('Feedback', { exact: true }).last().click();
+    await expect(page.getByText('Tester Feedback')).toBeVisible();
+    await page.getByRole('button', { name: 'Send report' }).click();
+    await expect(page.getByText('Add a title and describe what happened.')).toBeVisible();
+    await page.getByLabel('Report title', { exact: true }).fill('Test issue');
+    await page.getByLabel('Your message', { exact: true }).fill('Test feedback');
+    await page.getByLabel('Tester access code', { exact: true }).fill('test-access-only');
+    await page.getByRole('button', { name: 'Send report' }).click();
+    await expect(page.getByText('Test network failure. Please retry.')).toBeVisible();
+    await expect(page.getByLabel('Your message', { exact: true })).toHaveValue('Test feedback');
+    fail = false;
+    await page.getByRole('button', { name: 'Send report' }).dblclick();
+    await expect(page.getByText('Thanks, we are checking this.')).toBeVisible();
+    expect(sent).toBe(1);
+    await page.reload();
+    await page.getByRole('button', { name: 'Open report 7' }).click();
+    await expect(page.getByText('Thanks, we are checking this.')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `test-results/${test.info().project.name}-feedback.png` });
+});
+
+test('feedback without server credentials reports unavailable and sends no message', async ({ page }) => {
+    await page.getByText('Feedback', { exact: true }).last().click();
+    await expect(page.getByText('Feedback inbox is not connected yet. Messages cannot be sent.')).toBeVisible();
+    await page.getByRole('button', { name: 'Send report' }).click();
+    await expect(page.getByText('Feedback inbox is not connected yet. Your message has not been sent.')).toBeVisible();
+});

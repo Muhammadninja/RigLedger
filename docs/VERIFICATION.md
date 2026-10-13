@@ -67,3 +67,18 @@ upgrade was applied. This is a known unresolved dependency-security limitation.
 
 No app deployment, paid integration, production migration or real-record edit
 was performed. Test browser contexts blocked external service requests.
+
+## Feedback addition — 2026-10-12
+
+Added a Feedback tab, private GitHub issue-backed reports and threaded replies,
+server-side access checks and signed per-thread capabilities. Server secrets are
+kept outside Expo. No expense data is attached. Until server configuration is
+present, the UI explicitly reports that messages cannot be sent.
+
+Validation: 21 unit/server tests and 20 browser tests passed, as did TypeScript,
+ESLint, web export and private-credential scans. Four Feedback browser tests were
+rerun after the final input/retry correction and passed. GitHub delivery is mocked
+in tests; live delivery and scheduled fixes remain unverified until the dedicated
+server token and test access/signing values are configured. An hourly local Codex
+task was created to inspect the queue and prepare tested draft PRs; it does not
+merge or deploy automatically. See FEEDBACK.md for setup and operating limits.
