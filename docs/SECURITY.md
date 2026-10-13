@@ -38,5 +38,7 @@ real Auth users: verify each user's own CRUD succeeds, all foreign ownership
 attempts fail, and anonymous access returns no private data. Never run these
 tests against working user records. Review compatibility with existing deployed
 tables and policies before applying migrations; these files assume the documented
-schema. No custom backend endpoint exists in this repository; browser sync relies
-on Supabase Auth JWTs and database RLS, whose deployed configuration remains open.
+schema. Expense sync relies on Supabase Auth JWTs and database RLS, whose deployed
+configuration remains open. The separate write-only Feedback endpoint does not
+access Supabase, expenses or receipts; its server token is restricted to the
+private GitHub issue queue. See FEEDBACK.md for its public submission limits.

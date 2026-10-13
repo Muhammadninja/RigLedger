@@ -74,6 +74,7 @@ before applying any SQL. No migration has been applied to the working project.
 
 See [verification results](docs/VERIFICATION.md) and [Codex Cloud setup](docs/CLOUD_SETUP.md).
 
-The test site's [Feedback inbox](docs/FEEDBACK.md) supports reports and replies.
-It requires separate server-only GitHub configuration; local expense mode needs
-no changes. Until configured, sending is explicitly unavailable.
+The test site's [Feedback form](docs/FEEDBACK.md) is one message field and a Send
+button. Testers need no code or login. The owner-only server connection delivers
+messages to the private development queue; until connected, sending reports an
+error and keeps the message. Local expense mode needs no changes.

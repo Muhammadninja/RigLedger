@@ -82,3 +82,13 @@ in tests; live delivery and scheduled fixes remain unverified until the dedicate
 server token and test access/signing values are configured. An hourly local Codex
 task was created to inspect the queue and prepare tested draft PRs; it does not
 merge or deploy automatically. See FEEDBACK.md for setup and operating limits.
+
+### Simplified feedback
+
+Per the owner's request, Feedback is now one message field and Send button.
+Removed title, categories, tester code, thread tokens and conversation controls.
+The write-only endpoint accepts messages without tester authentication and never
+exposes private issues. Origin checks, length validation, retry deduplication and
+basic per-instance rate limiting remain. The Codex task now recognizes [Feedback]
+issues. Server delivery still requires an owner-only GitHub token; the code does
+not pretend that Codex received an undelivered message.
