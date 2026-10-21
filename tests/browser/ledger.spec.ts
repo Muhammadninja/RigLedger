@@ -184,6 +184,30 @@ test('saved week selection updates dashboard totals and returns to current week'
     await expect(page.getByText('No trips logged this week', { exact: true })).toBeVisible();
 });
 
+test('dashboard expense list is current-week only and History hides its standalone list', async ({ page }) => {
+    await page.evaluate(() => {
+        const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
+        data.state.flexibleExpenses = [
+            { id: 'current', type: 'other', description: 'Current week parking', date: '2026-10-11T12:00:00Z', amount: 25 },
+            { id: 'previous', type: 'other', description: 'Previous week toll', date: '2026-10-11T12:00:00Z', workWeekStart: '2026-09-28', amount: 40 },
+        ];
+        localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
+    });
+    await page.reload();
+    const expenses = page.getByLabel('Standalone Expenses', { exact: true });
+    await expect(expenses.getByText('Current week parking', { exact: true })).toBeVisible();
+    await expect(expenses.getByText('Previous week toll', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Week 1 · Sep 28 – Oct 4, 2026', exact: true }).click();
+    await expect(expenses).toHaveCount(0);
+    await expect(page.getByText('Previous week toll', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Current Week · Week/ }).click();
+    await expect(expenses.getByText('Current week parking', { exact: true })).toBeVisible();
+    await expect(expenses.getByText('Previous week toll', { exact: true })).toHaveCount(0);
+    expect((await state(page)).flexibleExpenses).toHaveLength(2);
+    await page.getByText('History', { exact: true }).click();
+    await expect(page.getByLabel('History Standalone Expenses')).toHaveCount(0);
+});
+
 test('Last Week assigns new trips and expenses to that week regardless of their actual date', async ({ page }) => {
     await page.getByText('History', { exact: true }).click();
     await page.getByText('Last Week', { exact: true }).click();
@@ -202,7 +226,7 @@ test('Last Week assigns new trips and expenses to that week regardless of their 
     await page.getByLabel('Expense note').fill('Last week receipt');
     await page.getByLabel('Expense date').fill('2026-10-11');
     await page.getByRole('button', { name: 'Add Expense', exact: true }).click();
-    await expect(page.getByLabel('History Standalone Expenses').getByText('$120.00', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('History Standalone Expenses')).toHaveCount(0);
     expect((await state(page)).flexibleExpenses[0].workWeekStart).toBe('2026-09-28');
     await page.getByText('This Week', { exact: true }).click();
     await expect(page.getByText('Chicago → Dallas', { exact: true })).toHaveCount(0);
@@ -219,7 +243,7 @@ test('history and printed statement include standalone fuel instead of zero expe
     });
     await page.reload();
     await page.getByText('History', { exact: true }).click();
-    await expect(page.getByLabel('History Standalone Expenses').getByText('$120.00', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('History Standalone Expenses')).toHaveCount(0);
     await page.getByText('Statements', { exact: true }).click();
     await page.evaluate(() => {
         const original = window.open;

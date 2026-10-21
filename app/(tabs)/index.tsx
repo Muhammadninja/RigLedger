@@ -25,7 +25,7 @@ import { useExpenseStore } from '@/store';
 import type { DetailedPeriodAnalysis, FixedDeductionItems, WeeklyBreakdown } from '@/store/expenseStore';
 import type { FlexibleExpense, Trip } from '@/types';
 import { inPeriod, ledgerDate } from '@/utils/ledgerPeriod';
-import { sumMoney, money } from '@/utils/validation';
+import { sumMoney, money, localDate } from '@/utils/validation';
 import { workWeeks } from '@/utils/workWeeks';
 import { fmt, fmtDec } from '@/utils/format';
 
@@ -459,7 +459,9 @@ export default function DashboardScreen() {
 
     const selectedPeriod = weekOptions.range(activeWeek);
     const periodTrips = mode === 'trips' ? selectedTrips : trips.filter(trip => inPeriod(ledgerDate(trip), selectedPeriod));
-    const periodStandalone = mode === 'trips' ? [] : flexibleExpenses.filter(expense => inPeriod(ledgerDate(expense), selectedPeriod));
+    const weekExpenses = flexibleExpenses.filter(expense => inPeriod(ledgerDate(expense), selectedPeriod));
+    const periodStandalone = mode === 'trips' ? [] : weekExpenses;
+    const addWeekExpense = () => router.push({ pathname: '/(modals)/add-expense', params: { weekStart: localDate(new Date(activeWeek)) } });
     const displayFuel = sumMoney([...periodTrips.flatMap(trip => trip.expenses), ...periodStandalone].filter(expense => expense.type === 'fuel').map(expense => expense.amount));
 
     // Performance metrics
@@ -517,7 +519,7 @@ export default function DashboardScreen() {
                     <AppText accessibilityRole="alert" style={{ color: C.red }}>{syncError}</AppText>
                     <TouchableOpacity onPress={() => void processSyncQueue()}><AppText style={{ color: C.orange }}>Retry sync ({syncQueue.length})</AppText></TouchableOpacity>
                 </AppView> : null}
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add expense" style={[s.quickAdd, { backgroundColor: C.orange }]} onPress={() => router.push('/(modals)/add-expense')}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add expense" style={[s.quickAdd, { backgroundColor: C.orange }]} onPress={addWeekExpense}>
                     <Ionicons name="add" size={22} color="#FFFFFF" />
                     <AppText style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '700' }}>Add expense</AppText>
                 </TouchableOpacity>
@@ -602,30 +604,30 @@ export default function DashboardScreen() {
                     <Ionicons name="chevron-forward" size={18} color={C.faint} />
                 </TouchableOpacity>
 
-                <AppView accessibilityLabel="Standalone Expenses" style={[s.expenseList, { backgroundColor: C.card, borderColor: C.border }]}>
+                {mode === 'week' && !historical && <AppView accessibilityLabel="Standalone Expenses" style={[s.expenseList, { backgroundColor: C.card, borderColor: C.border }]}>
                     <AppView style={s.ledgerHeader}>
                         <AppView style={{ flex: 1 }}>
                             <AppText style={[s.ledgerTitle, { color: C.text }]}>Expenses</AppText>
-                            <AppText style={[s.ledgerSubtitle, { color: C.muted }]}>Not linked to a trip</AppText>
+                            <AppText style={[s.ledgerSubtitle, { color: C.muted }]}>{weekLabel(activeWeek)}</AppText>
                         </AppView>
-                        {flexibleExpenses.length > 0 ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add standalone expense"
-                            style={[s.ledgerAdd, { borderColor: C.border }]} onPress={() => router.push('/(modals)/add-expense')}>
+                        {weekExpenses.length > 0 ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add standalone expense"
+                            style={[s.ledgerAdd, { borderColor: C.border }]} onPress={addWeekExpense}>
                             <Ionicons name="add" size={18} color={C.orange} /><AppText style={{ color: C.orange, fontWeight: '600' }}>Add</AppText>
                         </TouchableOpacity> : null}
                     </AppView>
-                    {flexibleExpenses.length === 0 ? <AppView style={s.ledgerEmpty}>
+                    {weekExpenses.length === 0 ? <AppView style={s.ledgerEmpty}>
                         <Ionicons name="receipt-outline" size={28} color={C.faint} />
                         <AppText style={[s.ledgerEmptyTitle, { color: C.text }]}>No expenses yet</AppText>
-                        <AppText style={[s.ledgerEmptyCopy, { color: C.muted }]}>Log fuel, tolls or other costs in seconds.</AppText>
-                        <PrimaryButton label="Add expense" onPress={() => router.push('/(modals)/add-expense')} />
+                        <AppText style={[s.ledgerEmptyCopy, { color: C.muted }]}>No expenses recorded for the selected week.</AppText>
+                        <PrimaryButton label="Add expense" onPress={addWeekExpense} />
                     </AppView> : <>
-                        {[...flexibleExpenses].sort((a, b) => b.date.localeCompare(a.date)).map(item => <AppView key={item.id} style={{ borderTopWidth: 1, borderColor: C.border }}>
+                        {[...weekExpenses].sort((a, b) => b.date.localeCompare(a.date)).map(item => <AppView key={item.id} style={{ borderTopWidth: 1, borderColor: C.border }}>
                             <ExpenseRow item={item} C={C}
                                 onEdit={id => router.push({ pathname: '/(modals)/add-expense', params: { expenseId: id } })}
                                 onDelete={id => confirmDelete('Delete this expense?', () => removeFlexibleExpense(id))} />
                         </AppView>)}
                     </>}
-                </AppView>
+                </AppView>}
 
                 <AppView style={{ height: 140 }} />
             </ScrollView>

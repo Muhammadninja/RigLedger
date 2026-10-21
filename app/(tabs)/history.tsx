@@ -26,7 +26,7 @@ import { useAuthStore } from '@/store/authStore';
 import { workWeeks } from '@/utils/workWeeks';
 import { calcDetailedPeriodAnalysis } from '@/store/expenseStore';
 import { allRecordsPeriod, inPeriod, ledgerDate, type LedgerPeriod } from '@/utils/ledgerPeriod';
-import { sumMoney, localDate } from '@/utils/validation';
+import { localDate } from '@/utils/validation';
 import { fmt } from '@/utils/format';
 import { generateAndShareStatement } from '@/utils/generateStatement';
 
@@ -703,7 +703,7 @@ export default function HistoryScreen() {
     const router = useRouter();
     const { C, isDark } = useAppTheme();
     const { gate, isPremium, showPaywall } = usePaywall();
-    const { trips, removeTrip, profile, flexibleExpenses, removeFlexibleExpense, fixedExpenses } = useExpenseStore();
+    const { trips, removeTrip, profile, flexibleExpenses, fixedExpenses } = useExpenseStore();
     const driverProfile = useExpenseStore((s) => s.profile);
 
     // ── Month gate ────────────────────────────────────────────────────────────
@@ -931,13 +931,6 @@ export default function HistoryScreen() {
                         </TouchableOpacity>
                     </AppView>
                 )}
-
-                {visibleStandalone.length > 0 && <AppView accessibilityLabel="History Standalone Expenses" style={{ padding: 16, marginBottom: 16, borderRadius: 16, backgroundColor: C.card }}>
-                    <AppText style={{ color: C.text, fontWeight: '700', marginBottom: 10 }}>Standalone Expenses · {fmt(sumMoney(visibleStandalone.map(row => row.amount)))}</AppText>
-                    {visibleStandalone.map(expense => <ExpenseRow key={expense.id} expense={expense} C={C}
-                        onEdit={() => router.push({ pathname: '/(modals)/add-expense', params: { expenseId: expense.id } })}
-                        onDelete={() => confirmRemoval('Delete this expense?', () => removeFlexibleExpense(expense.id))} />)}
-                </AppView>}
 
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add history expense" onPress={() => router.push({ pathname: '/(modals)/add-expense', params: selectedWeekStart ? { weekStart: selectedWeekStart } : {} })} style={{ padding: 14, marginBottom: 16, borderRadius: 12, backgroundColor: C.orangeFaint }}>
                     <AppText style={{ color: C.orange, fontWeight: '700' }}>+ Add expense{selectedWeekStart ? ' to selected week' : ''}</AppText>
