@@ -254,6 +254,10 @@ test('weekly statement uses assigned week and reconciles fuel, trip, and fixed e
     await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
     const report = await reportReady;
     await expect(report.getByRole('row', { name: 'Total Expenses $200.00', exact: true })).toBeVisible();
+    await expect(report.getByRole('row', { name: 'Fuel & DEF Total $120.00', exact: true })).toBeVisible();
+    await expect(report.getByRole('row', { name: 'Other Expenses $10.00', exact: true })).toBeVisible();
+    await expect(report.getByRole('row', { name: /^Standalone Expenses \$/ })).toHaveCount(0);
+    await expect(report.getByRole('row', { name: /^Trip Expenses \$/ })).toHaveCount(0);
     await expect(report.getByRole('row', { name: 'Net Income $800.00', exact: true })).toBeVisible();
     await expect(report.getByText('Outside selected week', { exact: true })).toHaveCount(0);
     await expect(report.getByText('Diesel: $100.00 · DEF: $20.00', { exact: false })).toBeVisible();

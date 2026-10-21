@@ -19,4 +19,14 @@ test('statement includes standalone diesel DEF receipt and fixed costs exactly o
     assert.match(html, /\$200\.00/); assert.match(html, /\$800\.00/);
     assert.match(html, /Diesel: \$100\.00 · DEF: \$20\.00/);
     assert.match(html, /&lt;receipt&gt;/); assert.ok(!html.includes('excludes fixed and standalone'));
+    const summary = html.split('<h2>Period Totals</h2>')[1].split('</table>')[0];
+    assert.match(summary, /Fuel &amp; DEF Total<\/td><td class="num">\$120\.00/);
+    assert.match(summary, /Other Expenses<\/td><td class="num">\$10\.00/);
+    assert.doesNotMatch(summary, /Standalone Expenses|Trip Expenses/);
+    trips[0].expenses.push({ id: 'trip-fuel', date: '2026-10-11', type: 'fuel', description: 'Trip diesel', amount: 30 });
+    const withTripFuel = buildHTML(trips, null, 'Week 1', { standalone: [{ id: 'fuel', date: '2026-10-11', type: 'fuel', description: 'Diesel and DEF', amount: 120 }], fixedItems: { 'Trailer Rent': 70 } });
+    const fuelSummary = withTripFuel.split('<h2>Period Totals</h2>')[1];
+    assert.match(fuelSummary, /Fuel &amp; DEF Total<\/td><td class="num">\$150\.00/);
+    assert.match(fuelSummary, /Total Expenses<\/td><td class="num">\$230\.00/);
+    assert.match(fuelSummary, /Net Income<\/td><td class="num">\$770\.00/);
 });

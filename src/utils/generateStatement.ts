@@ -37,6 +37,11 @@ export function buildHTML(trips: Trip[], profile: DriverProfile | null, periodLa
     const totalGross = sumMoney(trips.map(t => t.grossPay ?? 0));
     const tripExpenseTotal = sumMoney(trips.map(tripExpenses));
     const standaloneTotal = sumMoney((costs?.standalone ?? []).map(row => row.amount));
+    const fuelTotal = sumMoney([
+        ...trips.flatMap(trip => trip.expenses),
+        ...(costs?.standalone ?? []),
+    ].filter(expense => expense.type === 'fuel').map(expense => expense.amount));
+    const otherExpenseTotal = money(tripExpenseTotal + standaloneTotal - fuelTotal);
     const fixedTotal = sumMoney(Object.values(costs?.fixedItems ?? {}));
     const totalExpenses = sumMoney([tripExpenseTotal, standaloneTotal, fixedTotal]);
     const netIncome = money(totalGross - totalExpenses);
@@ -174,8 +179,8 @@ ${costs.standalone.map(expense => `<tr><td>${fmtDate(expense.date)}</td><td>${es
 ${Object.entries(costs.fixedItems).filter(([, value]) => value > 0).map(([label, value]) => `<tr><td>${escapeHTML(label)}</td><td class="num">${currency(value)}</td></tr>`).join('') || '<tr><td colspan="2">No fixed expenses</td></tr>'}
 </tbody></table><h2>Period Totals</h2><table><tbody>
 <tr><td>Gross Income</td><td class="num">${currency(totalGross)}</td></tr>
-<tr><td>Trip Expenses</td><td class="num">${currency(tripExpenseTotal)}</td></tr>
-<tr><td>Standalone Expenses</td><td class="num">${currency(standaloneTotal)}</td></tr>
+<tr><td>Fuel &amp; DEF Total</td><td class="num">${currency(fuelTotal)}</td></tr>
+<tr><td>Other Expenses</td><td class="num">${currency(otherExpenseTotal)}</td></tr>
 <tr><td>Fixed Expenses</td><td class="num">${currency(fixedTotal)}</td></tr>
 <tr><td>Total Expenses</td><td class="num">${currency(totalExpenses)}</td></tr>
 <tr class="total-row"><td>Net Income</td><td class="num">${currency(netIncome)}</td></tr>
