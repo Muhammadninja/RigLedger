@@ -39,6 +39,7 @@ function HeroCard({
     selectedCount,
     daysUntilReset,
     historical = false,
+    payPerMile,
     C,
 }: {
     bd: WeeklyBreakdown | DetailedPeriodAnalysis;
@@ -48,6 +49,7 @@ function HeroCard({
     selectedCount: number;
     daysUntilReset?: number;
     historical?: boolean;
+    payPerMile?: number | null;
     C: any;
 }) {
     const gross = 'grossIncome' in bd ? bd.grossIncome : bd.grossTotal;
@@ -59,7 +61,7 @@ function HeroCard({
             ? `from ${tripCount} trip${tripCount !== 1 ? 's' : ''} ${historical ? 'in selected week' : 'this week'}`
             : historical ? 'No trips logged in selected week' : 'No trips logged this week';
     return (
-        <AppView style={[s.heroCard, { backgroundColor: C.card, borderColor: C.border }]}>
+        <AppView accessibilityLabel="Gross summary" style={[s.heroCard, { backgroundColor: C.card, borderColor: C.border }]}>
             <AppView style={s.heroTop}>
                 <AppView style={[s.heroBadge, { backgroundColor: C.orangeFaint }]}>
                     <Ionicons name="wallet-outline" size={14} color={C.orange} />
@@ -82,6 +84,11 @@ function HeroCard({
                     </AppText>
                 </AppView>
             )}
+            {mode === 'week' && <AppView accessibilityLabel="Pay per mile" style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 12, borderRadius: 10, backgroundColor: C.bg }}>
+                <Ionicons name="speedometer-outline" size={14} color={C.orange} />
+                <AppText style={{ color: C.muted, fontSize: 12 }}>Pay / Mile</AppText>
+                <AppText style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{payPerMile != null ? `$${payPerMile.toFixed(2)}` : '—'}</AppText>
+            </AppView>}
             <AppView style={[s.heroFooter, { backgroundColor: C.bg }]}>
                 <AppView style={s.heroStat}>
                     <AppText style={[s.heroStatLabel, { color: C.muted }]}>Gross</AppText>
@@ -212,9 +219,6 @@ function BreakdownCard({
                     {fixedItems.truckLease > 0 && (
                         <WaterfallRow C={C} label="Truck Lease" value={fixedItems.truckLease} accent={colors.danger} />
                     )}
-                    {fixedItems.trailerRent > 0 && (
-                        <WaterfallRow C={C} label="Trailer Rent" icon="cube-outline" value={fixedItems.trailerRent} accent={colors.danger} />
-                    )}
                     {fixedItems.cargoInsurance > 0 && (
                         <WaterfallRow C={C} label="Cargo Insurance" value={fixedItems.cargoInsurance} accent={colors.danger} />
                     )}
@@ -231,6 +235,7 @@ function BreakdownCard({
                         <WaterfallRow C={C} label="Admin Fee" value={fixedItems.administrationFee} accent={colors.danger} />
                     )}
                     <WaterfallRow C={C} label="Fuel & DEF" icon="water-outline" value={fuelTotal} accent={colors.warning} />
+                    <WaterfallRow C={C} label="Trailer Rent" icon="cube-outline" value={fixedItems.trailerRent} accent={colors.warning} />
                     <WaterfallRow C={C} label="Other Expenses" icon="receipt-outline" value={otherExpenses} accent={colors.warning} />
                 </>
             )}
@@ -561,6 +566,7 @@ export default function DashboardScreen() {
                             mode={mode}
                             selectedCount={selectedIds.size}
                             historical={historical}
+                            payPerMile={payPerMile}
                             daysUntilReset={mode === 'week' && !historical ? getDaysUntilReset() : undefined}
                         />
 
@@ -575,11 +581,6 @@ export default function DashboardScreen() {
                             netIncome={displayNet}
                             days={displayDays}
                         />
-                        {mode === 'week' && <AppView accessibilityLabel="Pay per mile" style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 20, borderRadius: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }}>
-                            <Ionicons name="speedometer-outline" size={15} color={C.orange} />
-                            <AppText style={{ color: C.muted, fontSize: 12 }}>Pay / Mile</AppText>
-                            <AppText style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{payPerMile !== null ? `$${payPerMile.toFixed(2)}` : '—'}</AppText>
-                        </AppView>}
                         </AppView>
                     </AppView>
                 )}
