@@ -258,8 +258,8 @@ export default function DriverSetupModal() {
         };
 
         newProfile.taxEstimateRate = profile?.taxEstimateRate;
-        setProfile(newProfile);
-        setFixedExpenses(newFixed);
+        try { setProfile(newProfile); setFixedExpenses(newFixed); }
+        catch (error) { Alert.alert('Unable to save', error instanceof Error ? error.message : 'Please try again.'); return; }
         await flushLocalWrites();
         if (!useStorageHealth.getState().error) useSaveNotice.getState().show('Driver setup saved');
         router.back();

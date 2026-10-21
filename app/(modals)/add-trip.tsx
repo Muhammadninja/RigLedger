@@ -21,7 +21,7 @@ import { useExpenseStore } from '@/store';
 export default function AddTripModal() {
     const router = useRouter();
     const { C } = useAppTheme();
-    const { tripId } = useLocalSearchParams<{ tripId?: string }>();
+    const { tripId, weekStart } = useLocalSearchParams<{ tripId?: string; weekStart?: string }>();
 
     const addTrip = useExpenseStore((s) => s.addTrip);
     const updateTrip = useExpenseStore((s) => s.updateTrip);
@@ -48,6 +48,8 @@ export default function AddTripModal() {
     const [grossPay, setGrossPay] = useState(
         existing?.grossPay != null ? String(existing.grossPay) : ''
     );
+
+    const assignedWeek = existing?.workWeekStart ?? (weekStart && parseDate(weekStart) ? weekStart : undefined);
 
     // Distance tracking
     const [distanceMethod, setDistanceMethod] = useState<'manual' | 'odometer'>(
@@ -108,6 +110,7 @@ export default function AddTripModal() {
             loadNumber: loadNumber.trim() || undefined,
             notes: notes.trim() || undefined,
             date: tripDate.toISOString(),
+            workWeekStart: assignedWeek,
             grossPay: grossPay.trim() ? money(parseNumber(grossPay)) : undefined,
             distanceTrackingMethod: distanceMethod,
             totalMiles: computedMiles,
@@ -117,6 +120,7 @@ export default function AddTripModal() {
 
         saving.current = true;
         setSubmitting(true);
+        try {
         if (isEdit && tripId) {
             updateTrip(tripId, payload);
         } else {
@@ -124,6 +128,7 @@ export default function AddTripModal() {
         }
 
         void finishSave();
+        } catch (error) { saving.current = false; setSubmitting(false); setError(error instanceof Error ? error.message : 'Unable to save trip.'); }
     }
 
     return (
@@ -147,6 +152,7 @@ export default function AddTripModal() {
                     <AppView>
                         <AppText style={[s.title, { color: C.text }]}>{isEdit ? 'Edit Trip' : 'New Trip'}</AppText>
                         <AppText style={[s.subtitle, { color: C.muted }]}>{isEdit ? 'Update trip details' : 'Log a ride to track its expenses'}</AppText>
+                        {assignedWeek && <AppText style={{ color: C.orange, marginTop: 8 }}>Assigned work week starts {assignedWeek}. Trip date is kept separately.</AppText>}
                     </AppView>
                 </AppView>
 

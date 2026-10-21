@@ -35,6 +35,7 @@ export type DayOfWeek =
 export type CompensationType = 'perMile' | 'percentageFromGross';
 
 export interface DriverProfile {
+    workStartedAt?: string;
     driverType: DriverType;
     companyName: string;
     workPeriodStart: DayOfWeek;
@@ -81,6 +82,7 @@ export interface FixedExpenses {
 export type FlexibleExpenseType = 'violation' | 'late_fee' | 'fuel' | 'toll' | 'other';
 
 export interface FlexibleExpense {
+    workWeekStart?: string;
     id: string;
     type: FlexibleExpenseType;
     description: string;
@@ -106,6 +108,7 @@ export interface ExpenseTotals {
 // ── Trips / Ride History ──────────────────────────────────────────────────────
 
 export interface Trip {
+    workWeekStart?: string;
     id: string;
     name: string;           // e.g. "Chicago → LA" (auto-built from pickup/destination)
     pickup?: string;        // "City, State" origin

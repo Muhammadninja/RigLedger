@@ -21,6 +21,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme, usePaywall } from '@/hooks';
 import { computeWorkWeekStart, useExpenseStore } from '@/store';
 import type { DayOfWeek, DriverProfile, FlexibleExpense, Trip } from '@/types';
+import { calcDetailedPeriodAnalysis } from '@/store/expenseStore';
+import { allRecordsPeriod, inPeriod, ledgerDate, type LedgerPeriod } from '@/utils/ledgerPeriod';
+import { sumMoney, localDate } from '@/utils/validation';
 import { fmt } from '@/utils/format';
 import { generateAndShareStatement } from '@/utils/generateStatement';
 
@@ -277,7 +280,7 @@ function CalendarPicker({
     const [viewMonth, setViewMonth] = useState(today.getMonth());
 
     const tripDays = useMemo(
-        () => new Set(trips.map((t) => t.date.slice(0, 10))),
+        () => new Set(trips.map((t) => localDate(new Date(ledgerDate(t))))),
         [trips],
     );
 
@@ -395,6 +398,7 @@ function TaxStatementSheet({
     trips,
     profile,
     visibleTrips,
+    currentPeriod,
     C,
     isDark,
 }: {
@@ -403,12 +407,14 @@ function TaxStatementSheet({
     trips: Trip[];
     profile: DriverProfile | null | undefined;
     visibleTrips: Trip[];
+    currentPeriod: LedgerPeriod;
     C: ReturnType<typeof useAppTheme>['C'];
     isDark: boolean;
 }) {
+    const { flexibleExpenses, fixedExpenses } = useExpenseStore();
     const slideY = useRef(new Animated.Value(SHEET_H)).current;
     const scrimOpacity = useRef(new Animated.Value(0)).current;
-    const [selectedPeriod, setSelectedPeriod] = useState<TaxPeriodKey>('this-month');
+    const [selectedPeriod, setSelectedPeriod] = useState<TaxPeriodKey>('current-filter');
     const [pdfLoading, setPdfLoading] = useState(false);
 
     React.useEffect(() => {
@@ -440,7 +446,7 @@ function TaxStatementSheet({
             getTrips: () => {
                 const start = new Date(now.getFullYear(), now.getMonth(), 1);
                 const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-                return trips.filter((t) => { const d = new Date(t.date); return d >= start && d <= end; });
+                return trips.filter((t) => { const d = new Date(ledgerDate(t)); return d >= start && d <= end; });
             },
         },
         {
@@ -450,7 +456,7 @@ function TaxStatementSheet({
             getTrips: () => {
                 const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
                 const end = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
-                return trips.filter((t) => { const d = new Date(t.date); return d >= start && d <= end; });
+                return trips.filter((t) => { const d = new Date(ledgerDate(t)); return d >= start && d <= end; });
             },
         },
         {
@@ -460,7 +466,7 @@ function TaxStatementSheet({
             getTrips: () => {
                 const start = new Date(now.getFullYear(), 0, 1);
                 const end = new Date(now.getFullYear(), 11, 31, 23, 59, 59);
-                return trips.filter((t) => { const d = new Date(t.date); return d >= start && d <= end; });
+                return trips.filter((t) => { const d = new Date(ledgerDate(t)); return d >= start && d <= end; });
             },
         },
         {
@@ -474,15 +480,25 @@ function TaxStatementSheet({
     const activePeriod = PERIODS.find((p) => p.key === selectedPeriod)!;
     const periodTrips = activePeriod.getTrips();
     const gross = periodTrips.reduce((s, t) => s + (t.grossPay ?? 0), 0);
-    const expenses = periodTrips.reduce((s, t) => s + tripTotal(t), 0);
+    const reportPeriod = selectedPeriod === 'current-filter' ? currentPeriod
+        : selectedPeriod === 'all-time' ? allRecordsPeriod(trips, flexibleExpenses)
+        : selectedPeriod === 'this-year' ? { since: new Date(now.getFullYear(), 0, 1), until: new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999) }
+        : selectedPeriod === 'last-month' ? { since: new Date(now.getFullYear(), now.getMonth() - 1, 1), until: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999) }
+        : { since: new Date(now.getFullYear(), now.getMonth(), 1), until: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999) };
+    const periodStandalone = flexibleExpenses.filter(row => inPeriod(ledgerDate(row), reportPeriod));
+    const analysis = calcDetailedPeriodAnalysis(periodTrips, profile ?? null, fixedExpenses, periodStandalone, reportPeriod.since, reportPeriod.until);
+    const expenses = analysis.totalDeductions;
+    const fixedLabels: Record<string, string> = { dispatchFee: 'Dispatch Fee', cargoInsurance: 'Cargo Insurance', administrationFee: 'Administration Fee', ifta: 'IFTA', eld: 'ELD', def: 'DEF', truckLease: 'Truck Lease', trailerRent: 'Trailer Rent' };
+    const statementCosts = { standalone: periodStandalone, fixedItems: Object.fromEntries(Object.entries(analysis.itemizedFixed).map(([key, value]) => [fixedLabels[key] ?? key, value])) };
+    const hasRecords = periodTrips.length > 0 || periodStandalone.length > 0;
     const net = gross - expenses;
     const miles = periodTrips.reduce((s, t) => s + (t.totalMiles ?? 0), 0);
 
     async function handleGenerate() {
-        if (pdfLoading || periodTrips.length === 0) return;
+        if (pdfLoading || !hasRecords) return;
         setPdfLoading(true);
         try {
-            await generateAndShareStatement(periodTrips, profile ?? null, activePeriod.label);
+            await generateAndShareStatement(periodTrips, profile ?? null, activePeriod.label, statementCosts);
         } catch {
             notify('Error', 'Could not generate PDF. Please try again.');
         } finally {
@@ -620,13 +636,13 @@ function TaxStatementSheet({
                     <TouchableOpacity
                         style={[
                             xStyles.generateBtn,
-                            { backgroundColor: periodTrips.length === 0 ? C.faint : C.orange, shadowColor: C.orange },
+                            { backgroundColor: !hasRecords ? C.faint : C.orange, shadowColor: C.orange },
                             pdfLoading && { opacity: 0.7 },
                         ]}
                         accessibilityRole="button" accessibilityLabel="Export Trip Statement"
                         onPress={handleGenerate}
                         activeOpacity={0.85}
-                        disabled={pdfLoading || periodTrips.length === 0}
+                        disabled={pdfLoading || !hasRecords}
                     >
                         <AppView style={[xStyles.generateIconWrap, { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
                             <Ionicons
@@ -652,7 +668,7 @@ function TaxStatementSheet({
                     <AppView style={[xStyles.infoNote, { backgroundColor: C.card, borderColor: C.border }]}>
                         <Ionicons name="information-circle-outline" size={15} color={C.muted} />
                         <AppText style={[xStyles.infoNoteText, { color: C.muted }]}>
-                            Includes trip income and itemized trip expenses. Fixed costs and standalone expenses are excluded. On the web, use Save as PDF in the print dialog.
+                            Includes trip income, trip expenses, standalone expenses, and fixed costs for the selected dates. On the web, use Save as PDF in the print dialog.
                         </AppText>
                     </AppView>
                 </ScrollView>
@@ -667,7 +683,7 @@ export default function HistoryScreen() {
     const router = useRouter();
     const { C, isDark } = useAppTheme();
     const { gate, isPremium, showPaywall } = usePaywall();
-    const { trips, removeTrip, profile } = useExpenseStore();
+    const { trips, removeTrip, profile, flexibleExpenses, removeFlexibleExpense, fixedExpenses } = useExpenseStore();
     const driverProfile = useExpenseStore((s) => s.profile);
 
     // ── Month gate ────────────────────────────────────────────────────────────
@@ -694,18 +710,18 @@ export default function HistoryScreen() {
         if (filterMode === 'this-week') {
             const ws = computeWorkWeekStart(workPeriodStart);
             const we = new Date(ws); we.setDate(ws.getDate() + 7);
-            result = result.filter((t) => { const d = new Date(t.date); return d >= ws && d < we; });
+            result = result.filter((t) => { const d = new Date(ledgerDate(t)); return d >= ws && d < we; });
         } else if (filterMode === 'last-week') {
             const thisWs = computeWorkWeekStart(workPeriodStart);
             const lastWs = new Date(thisWs); lastWs.setDate(thisWs.getDate() - 7);
-            result = result.filter((t) => { const d = new Date(t.date); return d >= lastWs && d < thisWs; });
+            result = result.filter((t) => { const d = new Date(ledgerDate(t)); return d >= lastWs && d < thisWs; });
         } else if (filterMode === 'this-month') {
             const since = new Date(now.getFullYear(), now.getMonth(), 1);
             const until = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-            result = result.filter((t) => { const d = new Date(t.date); return d >= since && d <= until; });
+            result = result.filter((t) => { const d = new Date(ledgerDate(t)); return d >= since && d <= until; });
         } else if (filterMode === 'calendar' && calWeekStart) {
             const we = new Date(calWeekStart); we.setDate(calWeekStart.getDate() + 7);
-            result = result.filter((t) => { const d = new Date(t.date); return d >= calWeekStart && d < we; });
+            result = result.filter((t) => { const d = new Date(ledgerDate(t)); return d >= calWeekStart && d < we; });
         }
 
         // Text search
@@ -725,12 +741,24 @@ export default function HistoryScreen() {
     // ── Gate: free users see current month only ───────────────────────────────
     const { visibleTrips, lockedCount } = useMemo(() => {
         if (!PAYMENTS_CONFIGURED || isPremium) return { visibleTrips: filteredTrips, lockedCount: 0 };
-        const visible = filteredTrips.filter((t) => new Date(t.date) >= currentMonthStart);
+        const visible = filteredTrips.filter((t) => new Date(ledgerDate(t)) >= currentMonthStart);
         return { visibleTrips: visible, lockedCount: filteredTrips.length - visible.length };
     }, [filteredTrips, isPremium, currentMonthStart]);
 
+    const periodNow = new Date();
+    const weekStart = computeWorkWeekStart(workPeriodStart);
+    const weekEnd = (start: Date) => { const end = new Date(start); end.setDate(end.getDate() + 7); end.setMilliseconds(end.getMilliseconds() - 1); return end; };
+    const previousWeek = new Date(weekStart); previousWeek.setDate(previousWeek.getDate() - 7);
+    const currentPeriod: LedgerPeriod = filterMode === 'this-week' ? { since: weekStart, until: weekEnd(weekStart) }
+        : filterMode === 'last-week' ? { since: previousWeek, until: weekEnd(previousWeek) }
+        : filterMode === 'calendar' && calWeekStart ? { since: calWeekStart, until: weekEnd(calWeekStart) }
+        : filterMode === 'this-month' ? { since: new Date(periodNow.getFullYear(), periodNow.getMonth(), 1), until: new Date(periodNow.getFullYear(), periodNow.getMonth() + 1, 0, 23, 59, 59, 999) }
+        : allRecordsPeriod(trips, flexibleExpenses);
+    const visibleStandalone = flexibleExpenses.filter(row => inPeriod(ledgerDate(row), currentPeriod) && (!searchText.trim() || `${row.description} ${row.fuelType ?? row.type}`.toLowerCase().includes(searchText.trim().toLowerCase())));
+    const selectedWeekStart = filterMode === 'this-week' || filterMode === 'last-week' || (filterMode === 'calendar' && calWeekStart) ? localDate(currentPeriod.since) : undefined;
+    const historyAnalysis = calcDetailedPeriodAnalysis(visibleTrips, profile, fixedExpenses, visibleStandalone, currentPeriod.since, currentPeriod.until);
     const filteredGross = visibleTrips.reduce((s, t) => s + (t.grossPay ?? 0), 0);
-    const filteredExpenses = visibleTrips.reduce((s, t) => s + tripTotal(t), 0);
+    const filteredExpenses = historyAnalysis.totalDeductions;
 
     const isFiltered = filterMode !== 'all' || searchText.trim().length > 0;
 
@@ -870,7 +898,7 @@ export default function HistoryScreen() {
                 )}
 
                 {/* Active filter summary */}
-                {isFiltered && (
+                {(isFiltered || trips.length > 0 || flexibleExpenses.length > 0) && (
                     <AppView style={[xStyles.filterSummary, { backgroundColor: C.orangeFaint, borderColor: C.orangeLight }]}>
                         <AppText style={[xStyles.filterSummaryText, { color: C.orangeDark }]}>
                             {filteredTrips.length} trip{filteredTrips.length !== 1 ? 's' : ''} · {fmt(filteredGross)} gross · {fmt(filteredExpenses)} expenses
@@ -883,6 +911,17 @@ export default function HistoryScreen() {
                         </TouchableOpacity>
                     </AppView>
                 )}
+
+                {visibleStandalone.length > 0 && <AppView accessibilityLabel="History Standalone Expenses" style={{ padding: 16, marginBottom: 16, borderRadius: 16, backgroundColor: C.card }}>
+                    <AppText style={{ color: C.text, fontWeight: '700', marginBottom: 10 }}>Standalone Expenses · {fmt(sumMoney(visibleStandalone.map(row => row.amount)))}</AppText>
+                    {visibleStandalone.map(expense => <ExpenseRow key={expense.id} expense={expense} C={C}
+                        onEdit={() => router.push({ pathname: '/(modals)/add-expense', params: { expenseId: expense.id } })}
+                        onDelete={() => confirmRemoval('Delete this expense?', () => removeFlexibleExpense(expense.id))} />)}
+                </AppView>}
+
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add history expense" onPress={() => router.push({ pathname: '/(modals)/add-expense', params: selectedWeekStart ? { weekStart: selectedWeekStart } : {} })} style={{ padding: 14, marginBottom: 16, borderRadius: 12, backgroundColor: C.orangeFaint }}>
+                    <AppText style={{ color: C.orange, fontWeight: '700' }}>+ Add expense{selectedWeekStart ? ' to selected week' : ''}</AppText>
+                </TouchableOpacity>
 
                 {/* Trip list */}
                 {visibleTrips.length === 0 && lockedCount === 0 ? (
@@ -952,7 +991,7 @@ export default function HistoryScreen() {
             <AppView style={[xStyles.fabWrap, { bottom: Platform.OS === 'ios' ? 116 : 96 }]}>
                 <TouchableOpacity
                     accessibilityLabel="New trip" style={[xStyles.fab, { backgroundColor: C.orangeDark, shadowColor: C.orange }]}
-                    onPress={() => router.push('/(modals)/add-trip')}
+                    onPress={() => router.push({ pathname: '/(modals)/add-trip', params: selectedWeekStart ? { weekStart: selectedWeekStart } : {} })}
                     activeOpacity={0.85}
                 >
                     <Ionicons name="add" size={30} color={C.white} />
@@ -966,6 +1005,7 @@ export default function HistoryScreen() {
                 trips={trips}
                 profile={driverProfile}
                 visibleTrips={visibleTrips}
+                currentPeriod={currentPeriod}
                 C={C}
                 isDark={isDark}
             />

@@ -29,7 +29,7 @@ const FUEL_TYPES: FuelType[] = ['Diesel', 'DEF', 'Gas'];
 export default function AddExpenseModal() {
     const router = useRouter();
     const { C } = useAppTheme();
-    const { tripId, expenseId } = useLocalSearchParams<{ tripId?: string; expenseId?: string }>();
+    const { tripId, expenseId, weekStart } = useLocalSearchParams<{ tripId?: string; expenseId?: string; weekStart?: string }>();
 
     const addFlexibleExpense = useExpenseStore((s) => s.addFlexibleExpense);
     const addExpenseToTrip = useExpenseStore((s) => s.addExpenseToTrip);
@@ -50,6 +50,8 @@ export default function AddExpenseModal() {
     const existing = isEdit
         ? (tripId ? trips.find((t) => t.id === tripId)?.expenses : flexibleExpenses)?.find((e) => e.id === expenseId)
         : undefined;
+
+    const assignedWeek = existing?.workWeekStart ?? trips.find(trip => trip.id === tripId)?.workWeekStart ?? (weekStart && parseDate(weekStart) ? weekStart : undefined);
 
     const [date, setDate] = useState(existing ? localDate(new Date(existing.date)) : localDate());
     const [selectedType, setSelectedType] = useState<FlexibleExpenseType>(existing?.type ?? 'other');
@@ -129,6 +131,7 @@ export default function AddExpenseModal() {
                 ? description.trim() || `${fuelType}${fuelLocation ? ' · ' + fuelLocation : ''}`
                 : description.trim(),
             date: expenseDate.toISOString(),
+            workWeekStart: assignedWeek,
             fuelLocation: undefined, fuelType: undefined, pricePerGallon: undefined, totalGallons: undefined,
             ...(isFuel && {
                 fuelLocation: fuelLocation.trim() || undefined,
@@ -140,6 +143,7 @@ export default function AddExpenseModal() {
 
         saving.current = true;
         setSubmitting(true);
+        try {
         if (isEdit && !tripId && expenseId) { updateFlexibleExpense(expenseId, expenseData); void finishSave(); return; }
 
         // ── Edit mode ───────────────────────────────────────────────────────
@@ -157,6 +161,7 @@ export default function AddExpenseModal() {
         }
 
         void finishSave();
+        } catch (error) { saving.current = false; setSubmitting(false); setError(error instanceof Error ? error.message : 'Unable to save expense.'); }
     }
 
     return (
@@ -359,6 +364,8 @@ export default function AddExpenseModal() {
                         </AppText>
                     </AppView>
                 )}
+
+                {assignedWeek && <AppText style={{ color: C.orange, marginBottom: 12 }}>Assigned work week starts {assignedWeek}. Receipt date is kept separately.</AppText>}
 
                 {/* ── Non-fuel fields ───────────────────────────────── */}
                 {(!isFuel || fuelMethod === 'amount') && (

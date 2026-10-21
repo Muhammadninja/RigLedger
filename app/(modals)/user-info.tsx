@@ -50,12 +50,12 @@ export default function UserInfoScreen() {
     }
 
     async function handleSave() {
-        setDriverInfo({
+        try { setDriverInfo({
             firstName: firstName.trim(),
             lastName: lastName.trim(),
             phone: phone.trim(),
             profileImageUri: imageUri || undefined,
-        });
+        }); } catch (error) { Alert.alert('Unable to save', error instanceof Error ? error.message : 'Please try again.'); return; }
         await flushLocalWrites();
         if (!useStorageHealth.getState().error) useSaveNotice.getState().show('Personal info saved');
         router.back();

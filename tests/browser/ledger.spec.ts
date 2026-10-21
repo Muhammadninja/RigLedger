@@ -177,13 +177,62 @@ test('saved week selection updates dashboard totals and returns to current week'
     });
     await page.reload();
     await page.getByRole('button', { name: 'Select week', exact: true }).click();
-    await page.getByRole('button', { name: 'Week 2 · Jan 5 – Jan 11, 2026', exact: true }).click();
+    await page.getByRole('button', { name: 'Week 1 · Jan 5 – Jan 11, 2026', exact: true }).click();
     await expect(page.getByText('$1,500.00', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('$1,350.00', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('from 1 trip in selected week', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Select week', exact: true }).click();
     await page.getByRole('button', { name: /^Current Week · Week/ }).click();
     await expect(page.getByText('No trips logged this week', { exact: true })).toBeVisible();
+});
+
+test('Last Week assigns new trips and expenses to that week regardless of their actual date', async ({ page }) => {
+    await page.getByText('History', { exact: true }).click();
+    await page.getByText('Last Week', { exact: true }).click();
+    await page.getByLabel('New trip', { exact: true }).click();
+    await expect(page.getByText('Assigned work week starts 2026-09-28. Trip date is kept separately.')).toBeVisible();
+    await page.getByPlaceholder("City where you're picking up").fill('Chicago');
+    await page.getByPlaceholder("City where you're going").fill('Dallas');
+    await page.getByLabel('Gross pay', { exact: true }).fill('1000');
+    await page.getByLabel('Total miles', { exact: true }).fill('100');
+    await page.getByLabel('Trip date', { exact: true }).fill('2026-10-11');
+    await page.getByRole('button', { name: 'Create Trip', exact: true }).click();
+    await expect(page.getByText('Chicago → Dallas', { exact: true })).toBeVisible();
+    expect((await state(page)).trips[0].workWeekStart).toBe('2026-09-28');
+    await page.getByRole('button', { name: 'Add history expense', exact: true }).click();
+    await page.getByLabel('Expense amount', { exact: true }).fill('120');
+    await page.getByLabel('Expense note').fill('Last week receipt');
+    await page.getByLabel('Expense date').fill('2026-10-11');
+    await page.getByRole('button', { name: 'Add Expense', exact: true }).click();
+    await expect(page.getByLabel('History Standalone Expenses').getByText('$120.00', { exact: true })).toBeVisible();
+    expect((await state(page)).flexibleExpenses[0].workWeekStart).toBe('2026-09-28');
+    await page.getByText('This Week', { exact: true }).click();
+    await expect(page.getByText('Chicago → Dallas', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('History Standalone Expenses').getByText('Last week receipt', { exact: true })).toHaveCount(0);
+    await page.reload();
+    expect((await state(page)).trips[0].date).toContain('2026-10-11');
+});
+
+test('history and printed statement include standalone fuel instead of zero expenses', async ({ page, context }) => {
+    await page.evaluate(() => {
+        const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
+        data.state.flexibleExpenses = [{ id: 'receipt', type: 'fuel', description: 'Combined receipt', date: '2026-10-11T12:00:00Z', amount: 120, dieselAmount: 100, defAmount: 20, fuelType: 'Diesel' }];
+        localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
+    });
+    await page.reload();
+    await page.getByText('History', { exact: true }).click();
+    await expect(page.getByLabel('History Standalone Expenses').getByText('$120.00', { exact: true })).toBeVisible();
+    await page.getByText('Statements', { exact: true }).click();
+    await page.evaluate(() => {
+        const original = window.open;
+        window.open = (...args) => { const report = original(...args); if (report) report.print = () => {}; return report; };
+    });
+    const reportReady = context.waitForEvent('page');
+    await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
+    const report = await reportReady;
+    await expect(report.getByRole('heading', { name: 'Standalone Expenses', exact: true })).toBeVisible();
+    await expect(report.getByText('Diesel: $100.00 · DEF: $20.00', { exact: false })).toBeVisible();
+    await expect(report.getByText('$120.00', { exact: true }).first()).toBeVisible();
 });
 
 test('storage quota failure shows an error instead of success', async ({ page }) => {

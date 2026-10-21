@@ -1,4 +1,5 @@
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { useAuthStore } from '@/store/authStore';
 import { useStorageHealth } from '@/services/localStorage';
 import { confirmDelete } from '@/utils/alerts';
 import { AppText, AppView } from '@/components/ui';
@@ -23,6 +24,7 @@ import { useExpenseStore } from '@/store';
 import type { DetailedPeriodAnalysis, FixedDeductionItems, WeeklyBreakdown } from '@/store/expenseStore';
 import { computeWorkWeekStart } from '@/store/expenseStore';
 import type { FlexibleExpense, Trip } from '@/types';
+import { ledgerDate } from '@/utils/ledgerPeriod';
 import { fmt, fmtDec } from '@/utils/format';
 
 // ─── Hero ─────────────────────────────────────────────────────────────────────
@@ -434,7 +436,7 @@ export default function DashboardScreen() {
     const storageError = useStorageHealth(s => s.error);
     const { C } = useAppTheme();
     const {
-        profile, flexibleExpenses, trips,
+        profile, flexibleExpenses, trips, lastWeekStartEpoch,
         removeFlexibleExpense, getWeeklyBreakdown, syncError, syncQueue, processSyncQueue,
         getAnalysisForTrips, checkWeekRollover, getDaysUntilReset,
     } = useExpenseStore();
@@ -452,10 +454,15 @@ export default function DashboardScreen() {
     const [selectedWeek, setSelectedWeek] = useState<number | null>(null);
     const [weeksOpen, setWeeksOpen] = useState(false);
     const workStart = profile?.workPeriodStart ?? 'M';
+    const signedUpAt = useAuthStore(state => state.user?.created_at);
     const currentWeek = computeWorkWeekStart(workStart).getTime();
+    const startCandidates = [profile?.workStartedAt, signedUpAt, lastWeekStartEpoch, ...trips.map(ledgerDate), ...flexibleExpenses.map(ledgerDate)]
+        .filter((value): value is string | number => value != null && Number.isFinite(new Date(value).getTime()))
+        .map(value => computeWorkWeekStart(workStart, new Date(value)).getTime());
+    const firstWorkWeek = startCandidates.length ? startCandidates.reduce((earliest, start) => Math.min(earliest, start), currentWeek) : currentWeek;
     const weekStarts = Array.from(new Set([currentWeek, ...[...trips, ...flexibleExpenses]
-        .filter(item => Number.isFinite(new Date(item.date).getTime()))
-        .map(item => computeWorkWeekStart(workStart, new Date(item.date)).getTime())]))
+        .filter(item => Number.isFinite(new Date(ledgerDate(item)).getTime()))
+        .map(item => computeWorkWeekStart(workStart, new Date(ledgerDate(item))).getTime())]))
         .sort((a, b) => b - a);
     const activeWeek = selectedWeek !== null && weekStarts.includes(selectedWeek) ? selectedWeek : currentWeek;
     const historical = activeWeek !== currentWeek;
@@ -463,8 +470,7 @@ export default function DashboardScreen() {
         const start = new Date(epoch);
         const end = new Date(start); end.setDate(end.getDate() + 6);
         const year = end.getFullYear();
-        const firstWeek = computeWorkWeekStart(workStart, new Date(year, 0, 1));
-        const number = Math.round((epoch - firstWeek.getTime()) / 604800000) + 1;
+        const number = Math.round((epoch - firstWorkWeek) / 604800000) + 1;
         const date = (value: Date) => value.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
         return `${epoch === currentWeek ? 'Current Week · ' : ''}Week ${number} · ${date(start)} – ${date(end)}, ${year}`;
     };

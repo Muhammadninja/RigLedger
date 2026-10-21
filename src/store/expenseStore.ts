@@ -1,3 +1,4 @@
+import { ledgerDate } from '../utils/ledgerPeriod';
 import { money, sumMoney, calendarDays } from '../utils/validation';
 import { localStorage } from '../services/localStorage';
 import { create } from 'zustand';
@@ -223,7 +224,7 @@ function calcWeeklyFixedItemized(
 }
 
 /** Full Profit & Loss analysis for an arbitrary date range. */
-function calcDetailedPeriodAnalysis(
+export function calcDetailedPeriodAnalysis(
     trips: Trip[],
     profile: DriverProfile | null,
     fixed: FixedExpenses,
@@ -232,7 +233,7 @@ function calcDetailedPeriodAnalysis(
     until: Date,
 ): DetailedPeriodAnalysis {
     const periodTrips = trips.filter((t) => {
-        const d = new Date(t.date);
+        const d = new Date(ledgerDate(t));
         return d >= since && d <= until;
     });
 
@@ -249,7 +250,7 @@ function calcDetailedPeriodAnalysis(
         0,
     );
     const flexVariableCosts = flexibleExpenses
-        .filter((e) => { const d = new Date(e.date); return d >= since && d <= until; })
+        .filter((e) => { const d = new Date(ledgerDate(e)); return d >= since && d <= until; })
         .reduce((sum, e) => sum + e.amount, 0);
 
     const variableTotal = sumMoney([tripVariableCosts, flexVariableCosts]);
@@ -625,7 +626,7 @@ export const useExpenseStore = create<ExpenseStore>()(
                     return zero;
                 }
 
-                const timestamps = selected.map((t) => new Date(t.date).getTime());
+                const timestamps = selected.map((t) => new Date(ledgerDate(t)).getTime());
                 const since = new Date(Math.min(...timestamps));
                 const until = new Date(Math.max(...timestamps));
                 until.setHours(23, 59, 59, 999);
@@ -662,7 +663,7 @@ export const useExpenseStore = create<ExpenseStore>()(
                 weekEnd.setDate(weekStart.getDate() + 7);
 
                 const weekTrips = trips.filter((t) => {
-                    const d = new Date(t.date);
+                    const d = new Date(ledgerDate(t));
                     return d >= weekStart && d < weekEnd;
                 });
 
@@ -682,7 +683,7 @@ export const useExpenseStore = create<ExpenseStore>()(
                 );
 
                 // Global flexible (dashboard) expenses – all logged ones
-                const flexibleDeductions = sumMoney(flexibleExpenses.filter(e => { const d = new Date(e.date); return d >= weekStart && d < weekEnd; }).map(e => e.amount));
+                const flexibleDeductions = sumMoney(flexibleExpenses.filter(e => { const d = new Date(ledgerDate(e)); return d >= weekStart && d < weekEnd; }).map(e => e.amount));
 
                 const totalDeductions = sumMoney([fixedDeductions, tripExpenseDeductions, flexibleDeductions]);
                 const netIncome = money(grossIncome - totalDeductions);

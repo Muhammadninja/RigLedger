@@ -4,7 +4,7 @@ import { sumMoney, money } from './validation';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 
-import type { DriverProfile, Trip } from '@/types';
+import type { DriverProfile, Trip, FlexibleExpense } from '@/types';
 
 export function escapeHTML(value: string): string {
     return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
@@ -28,10 +28,17 @@ function tripExpenses(trip: Trip): number {
 
 // ─── HTML Template ────────────────────────────────────────────────────────────
 
-export function buildHTML(trips: Trip[], profile: DriverProfile | null, periodLabel: string): string {
+export interface StatementCosts {
+    standalone: FlexibleExpense[];
+    fixedItems: Record<string, number>;
+}
+export function buildHTML(trips: Trip[], profile: DriverProfile | null, periodLabel: string, costs?: StatementCosts): string {
     const now = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
     const totalGross = sumMoney(trips.map(t => t.grossPay ?? 0));
-    const totalExpenses = sumMoney(trips.map(tripExpenses));
+    const tripExpenseTotal = sumMoney(trips.map(tripExpenses));
+    const standaloneTotal = sumMoney((costs?.standalone ?? []).map(row => row.amount));
+    const fixedTotal = sumMoney(Object.values(costs?.fixedItems ?? {}));
+    const totalExpenses = sumMoney([tripExpenseTotal, standaloneTotal, fixedTotal]);
     const netIncome = money(totalGross - totalExpenses);
     const info = useExpenseStore.getState().driverInfo;
     const driverName = escapeHTML([info?.firstName, info?.lastName].filter(Boolean).join(' ') || 'Driver');
@@ -105,7 +112,7 @@ export function buildHTML(trips: Trip[], profile: DriverProfile | null, periodLa
 <div class="header">
     <div>
         <div class="brand">Rig<span>Ledger</span></div>
-        <div style="color:#64748b;font-size:12px;margin-top:4px;">Trip & Expense Statement (excludes fixed and standalone expenses)</div>
+        <div style="color:#64748b;font-size:12px;margin-top:4px;">${costs ? 'Income & Expense Statement' : 'Trip & Expense Statement (excludes fixed and standalone expenses)'}</div>
     </div>
     <div class="meta">
         <div><strong>Driver:</strong> ${driverName}</div>
@@ -125,7 +132,7 @@ export function buildHTML(trips: Trip[], profile: DriverProfile | null, periodLa
         <div class="value red">${currency(totalExpenses)}</div>
     </div>
     <div class="info-card">
-        <div class="label">Gross Less Trip Expenses</div>
+        <div class="label">Net Income</div>
         <div class="value ${netIncome >= 0 ? 'green' : 'red'}">${currency(netIncome)}</div>
     </div>
 </div>
@@ -148,8 +155,8 @@ export function buildHTML(trips: Trip[], profile: DriverProfile | null, periodLa
         <tr class="total-row">
             <td colspan="2">TOTAL</td>
             <td class="num green">${currency(totalGross)}</td>
-            <td class="num red">${currency(totalExpenses)}</td>
-            <td class="num ${netIncome >= 0 ? 'green' : 'red'}">${currency(netIncome)}</td>
+            <td class="num red">${currency(tripExpenseTotal)}</td>
+            <td class="num ${netIncome >= 0 ? 'green' : 'red'}">${currency(money(totalGross - tripExpenseTotal))}</td>
             <td class="num">—</td>
         </tr>
     </tbody>
@@ -158,6 +165,21 @@ export function buildHTML(trips: Trip[], profile: DriverProfile | null, periodLa
 <h2>Itemized Trip Expenses</h2>
 <table><thead><tr><th>Trip</th><th>Date</th><th>Category</th><th>Description</th><th>Amount</th></tr></thead>
 <tbody>${expenseRows || '<tr><td colspan="5">No trip expenses</td></tr>'}</tbody></table>
+${costs ? `<h2>Standalone Expenses</h2>
+<table><thead><tr><th>Date</th><th>Category</th><th>Description / Receipt breakdown</th><th class="num">Amount</th></tr></thead><tbody>
+${costs.standalone.map(expense => `<tr><td>${fmtDate(expense.date)}</td><td>${escapeHTML(expense.fuelType ?? expense.type)}</td><td>${escapeHTML(expense.description)}${expense.defAmount != null && expense.dieselAmount != null ? `<br>Diesel: ${currency(expense.dieselAmount)} · DEF: ${currency(expense.defAmount)}` : ''}</td><td class="num">${currency(expense.amount)}</td></tr>`).join('') || '<tr><td colspan="4">No standalone expenses</td></tr>'}
+</tbody></table>
+<h2>Fixed Expenses</h2><p>Prorated to the selected dates using saved driver settings.</p>
+<table><thead><tr><th>Expense</th><th class="num">Amount</th></tr></thead><tbody>
+${Object.entries(costs.fixedItems).filter(([, value]) => value > 0).map(([label, value]) => `<tr><td>${escapeHTML(label)}</td><td class="num">${currency(value)}</td></tr>`).join('') || '<tr><td colspan="2">No fixed expenses</td></tr>'}
+</tbody></table><h2>Period Totals</h2><table><tbody>
+<tr><td>Gross Income</td><td class="num">${currency(totalGross)}</td></tr>
+<tr><td>Trip Expenses</td><td class="num">${currency(tripExpenseTotal)}</td></tr>
+<tr><td>Standalone Expenses</td><td class="num">${currency(standaloneTotal)}</td></tr>
+<tr><td>Fixed Expenses</td><td class="num">${currency(fixedTotal)}</td></tr>
+<tr><td>Total Expenses</td><td class="num">${currency(totalExpenses)}</td></tr>
+<tr class="total-row"><td>Net Income</td><td class="num">${currency(netIncome)}</td></tr>
+</tbody></table>` : ''}
 <div class="footer">
     Generated by <strong>RigLedger Pro</strong> · For tax purposes, consult a qualified accountant.
 </div>
@@ -178,8 +200,9 @@ export async function generateAndShareStatement(
     trips: Trip[],
     profile: DriverProfile | null,
     periodLabel: string,
+    costs?: StatementCosts,
 ): Promise<void> {
-    const html = buildHTML(trips, profile, periodLabel);
+    const html = buildHTML(trips, profile, periodLabel, costs);
 
     if (Platform.OS === 'web') {
         const report = window.open('about:blank', '_blank');
