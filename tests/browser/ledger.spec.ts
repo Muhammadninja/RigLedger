@@ -286,7 +286,12 @@ test('weekly statement uses assigned week and reconciles fuel, trip, and fixed e
     await expect(report.getByText('Outside selected week', { exact: true })).toHaveCount(0);
     await expect(report.getByText('Diesel: $100.00 · DEF: $20.00', { exact: false })).toBeVisible();
     await page.getByText('Saved Week', { exact: true }).click();
+    await page.getByRole('button', { name: 'Choose statement week', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Search saved weeks' }).fill('no matching week');
+    await expect(page.getByText('No matching saved weeks.', { exact: true })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Search saved weeks' }).fill('Sep 28');
     await page.getByRole('button', { name: /Week \d+ · Sep 28 – Oct 4, 2026/ }).click();
+    await expect(page.getByRole('textbox', { name: 'Search saved weeks' })).toHaveCount(0);
     const savedReportReady = context.waitForEvent('page');
     await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
     const savedReport = await savedReportReady;

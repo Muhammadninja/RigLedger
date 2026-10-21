@@ -1,4 +1,4 @@
-import { WeekBar } from '@/components/ui/WeekBar';
+import { StatementWeekPicker } from '@/components/ui/StatementWeekPicker';
 import { PAYMENTS_CONFIGURED } from '@/store/subscriptionStore';
 import { confirmDelete as confirmRemoval, notify } from '@/utils/alerts';
 import { AppText, AppView } from '@/components/ui';
@@ -636,8 +636,8 @@ function TaxStatementSheet({
                         </AppView>
                     )}
 
-                    {selectedPeriod === 'saved-week' && <WeekBar weeks={reportWeeks.weeks} current={reportWeeks.current} selected={savedWeek}
-                        label={reportWeeks.label} onSelect={setSavedWeek} C={C} accessibilityLabel="Select statement week" />}
+                    {selectedPeriod === 'saved-week' && <StatementWeekPicker weeks={reportWeeks.weeks} selected={savedWeek}
+                        label={reportWeeks.label} onSelect={setSavedWeek} C={C} />}
 
                     {signedIn && !cloudLoaded && <AppText accessibilityRole="alert" style={{ color: C.orange, padding: 12 }}>Connect to load full cloud history before printing a statement.</AppText>}
                     {/* Trips count for selected period */}
