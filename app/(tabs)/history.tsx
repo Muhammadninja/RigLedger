@@ -391,7 +391,7 @@ function CalendarPicker({
 
 // ─── Tax Statement Sidebar ────────────────────────────────────────────────────
 
-type TaxPeriodKey = 'this-week' | 'last-week' | 'saved-week' | 'current-filter' | 'this-month' | 'last-month' | 'this-year' | 'all-time';
+type TaxPeriodKey = 'this-week' | 'last-week' | 'saved-week' | 'pick-week' | 'current-filter' | 'this-month' | 'last-month' | 'this-year' | 'all-time';
 
 const SHEET_H = Dimensions.get('window').height * 0.78;
 
@@ -445,6 +445,7 @@ function TaxStatementSheet({
         { key: 'this-week', label: `This Week · ${reportWeeks.label(reportWeeks.current)}`, icon: 'calendar-outline', getTrips: () => weeklyTrips(reportWeeks.current) },
         { key: 'last-week', label: `Last Week · ${reportWeeks.label(lastWeek.getTime())}`, icon: 'time-outline', getTrips: () => weeklyTrips(lastWeek.getTime()) },
         { key: 'saved-week', label: 'Saved Week', icon: 'archive-outline', getTrips: () => weeklyTrips(savedWeek) },
+        { key: 'pick-week', label: 'Pick Week', icon: 'calendar-outline', getTrips: () => weeklyTrips(savedWeek) },
         {
             key: 'current-filter',
             label: 'Current Filter',
@@ -494,7 +495,7 @@ function TaxStatementSheet({
     const gross = periodTrips.reduce((s, t) => s + (t.grossPay ?? 0), 0);
     const reportPeriod = selectedPeriod === 'this-week' ? reportWeeks.range(reportWeeks.current)
         : selectedPeriod === 'last-week' ? reportWeeks.range(lastWeek.getTime())
-        : selectedPeriod === 'saved-week' ? reportWeeks.range(savedWeek)
+        : selectedPeriod === 'saved-week' || selectedPeriod === 'pick-week' ? reportWeeks.range(savedWeek)
         : selectedPeriod === 'current-filter' ? currentPeriod
         : selectedPeriod === 'all-time' ? allRecordsPeriod(trips, flexibleExpenses)
         : selectedPeriod === 'this-year' ? { since: new Date(now.getFullYear(), 0, 1), until: new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999) }
@@ -506,7 +507,7 @@ function TaxStatementSheet({
     const fixedLabels: Record<string, string> = { dispatchFee: 'Dispatch Fee', cargoInsurance: 'Cargo Insurance', administrationFee: 'Administration Fee', ifta: 'IFTA', eld: 'ELD', def: 'DEF', truckLease: 'Truck Lease', trailerRent: 'Trailer Rent' };
     const statementCosts = { standalone: periodStandalone, fixedItems: Object.fromEntries(Object.entries(analysis.itemizedFixed).map(([key, value]) => [fixedLabels[key] ?? key, value])) };
     const hasRecords = (!signedIn || cloudLoaded) && (periodTrips.length > 0 || periodStandalone.length > 0 || selectedPeriod.endsWith('week'));
-    const reportLabel = selectedPeriod === 'saved-week' ? reportWeeks.label(savedWeek) : activePeriod.label;
+    const reportLabel = selectedPeriod === 'saved-week' || selectedPeriod === 'pick-week' ? reportWeeks.label(savedWeek) : activePeriod.label;
     const net = gross - expenses;
     const miles = periodTrips.reduce((s, t) => s + (t.totalMiles ?? 0), 0);
 
@@ -638,6 +639,11 @@ function TaxStatementSheet({
 
                     {selectedPeriod === 'saved-week' && <StatementWeekPicker weeks={reportWeeks.weeks} selected={savedWeek}
                         label={reportWeeks.label} onSelect={setSavedWeek} C={C} />}
+                    {selectedPeriod === 'pick-week' && <AppView accessibilityLabel="Statement week calendar">
+                        <CalendarPicker trips={trips} workPeriodStart={profile?.workPeriodStart ?? 'M'} selectedWeekStart={new Date(savedWeek)}
+                            onSelectWeek={week => setSavedWeek(week.getTime())} C={C} />
+                        <AppText style={{ color: C.muted, marginBottom: 16 }}>{reportWeeks.label(savedWeek)}</AppText>
+                    </AppView>}
 
                     {signedIn && !cloudLoaded && <AppText accessibilityRole="alert" style={{ color: C.orange, padding: 12 }}>Connect to load full cloud history before printing a statement.</AppText>}
                     {/* Trips count for selected period */}
@@ -881,7 +887,7 @@ export default function HistoryScreen() {
                             },
                         ]}
                         onPress={() => {
-                            if (!isPremium) { showPaywall('analytics'); return; }
+                            if (PAYMENTS_CONFIGURED && !isPremium) { showPaywall('analytics'); return; }
                             setShowCalendar((v) => !v);
                             if (!showCalendar && filterMode !== 'calendar') setFilterMode('calendar');
                         }}

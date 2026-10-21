@@ -49,7 +49,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             celebrationVisible: false,
 
             showPaywall: (source = 'general') =>
-                set({ paywallVisible: true, paywallSource: source }),
+                set({ paywallVisible: PAYMENTS_CONFIGURED, paywallSource: source }),
 
             hidePaywall: () =>
                 set({ paywallVisible: false }),

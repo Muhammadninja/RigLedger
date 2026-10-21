@@ -20,6 +20,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-url-polyfill/auto';
 
 import { PaywallModal } from '@/components/ui/PaywallModal';
+import { PAYMENTS_CONFIGURED } from '@/store/subscriptionStore';
 import { ProCelebrationModal } from '@/components/ui/ProCelebrationModal';
 import { useAuthStore } from '@/store/authStore';
 import { useExpenseStore } from '@/store/expenseStore';
@@ -97,7 +98,7 @@ export default function RootLayout() {
             </Stack>
             {/* Global paywall modal — rendered above all screens */}
             <SaveNotice />
-            <PaywallModal />
+            {PAYMENTS_CONFIGURED && <PaywallModal />}
             {/* Pro celebration modal */}
             <ProCelebrationModal />
         </GestureHandlerRootView>

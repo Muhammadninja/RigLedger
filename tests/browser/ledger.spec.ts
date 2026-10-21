@@ -21,6 +21,13 @@ test.beforeEach(async ({ context, page }) => {
 
 test.afterEach(async ({ page }) => { expect(pageErrors.get(page)).toEqual([]); });
 
+test('week calendar opens without a payment modal while payments are disabled', async ({ page }) => {
+    await page.getByText('History', { exact: true }).click();
+    await page.getByText('Pick Week', { exact: true }).click();
+    await expect(page.getByText('October 2026', { exact: true })).toBeVisible();
+    await expect(page.getByText('Unlock', { exact: false })).toHaveCount(0);
+});
+
 test('standalone expense validation, CRUD, cents, reload, and narrow layout', async ({ page }) => {
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await openExpense(page);
@@ -296,6 +303,14 @@ test('weekly statement uses assigned week and reconciles fuel, trip, and fixed e
     await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
     const savedReport = await savedReportReady;
     await expect(savedReport.getByRole('row', { name: 'Total Expenses $200.00', exact: true })).toBeVisible();
+    await page.getByText('Pick Week', { exact: true }).last().click();
+    const statementCalendar = page.getByLabel('Statement week calendar', { exact: true });
+    await expect(statementCalendar.getByText('October 2026', { exact: true })).toBeVisible();
+    await statementCalendar.getByText('1', { exact: true }).click();
+    const calendarReportReady = context.waitForEvent('page');
+    await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
+    const calendarReport = await calendarReportReady;
+    await expect(calendarReport.getByRole('row', { name: 'Total Expenses $200.00', exact: true })).toBeVisible();
 });
 
 test('cloud-backed combined receipt survives cache removal and offline retry', async ({ page }) => {
