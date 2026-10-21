@@ -305,12 +305,38 @@ test('weekly statement uses assigned week and reconciles fuel, trip, and fixed e
     await expect(savedReport.getByRole('row', { name: 'Total Expenses $200.00', exact: true })).toBeVisible();
     await page.getByText('Pick Week', { exact: true }).last().click();
     const statementCalendar = page.getByLabel('Statement week calendar', { exact: true });
-    await expect(statementCalendar.getByText('October 2026', { exact: true })).toBeVisible();
-    await statementCalendar.getByText('1', { exact: true }).click();
+    await expect(statementCalendar.getByText('September 2026', { exact: true })).toBeVisible();
+    await statementCalendar.getByText('28', { exact: true }).click();
     const calendarReportReady = context.waitForEvent('page');
     await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
     const calendarReport = await calendarReportReady;
     await expect(calendarReport.getByRole('row', { name: 'Total Expenses $200.00', exact: true })).toBeVisible();
+});
+
+test('statement calendar uses the driver Wednesday work week', async ({ page, context }) => {
+    await page.evaluate(() => {
+        const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
+        data.state.profile = { ...data.state.profile, workPeriodStart: 'W' };
+        data.state.flexibleExpenses = [
+            { id: 'before-wednesday', type: 'other', description: 'Previous work week', date: '2026-10-06T12:00:00Z', amount: 99 },
+            { id: 'wednesday-cost', type: 'fuel', description: 'Selected work week', date: '2026-10-07T12:00:00Z', amount: 25 },
+        ];
+        localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
+    });
+    await page.reload();
+    await page.getByText('History', { exact: true }).click();
+    await page.getByText('Statements', { exact: true }).click();
+    await page.getByText('Pick Week', { exact: true }).last().click();
+    const calendar = page.getByLabel('Statement week calendar', { exact: true });
+    await expect(calendar.getByText('Work week starts Wednesday.', { exact: false })).toBeVisible();
+    await calendar.getByText('8', { exact: true }).click();
+    await expect(calendar.getByText(/Oct 7 – Oct 13, 2026/)).toBeVisible();
+    await page.evaluate(() => { const original = window.open; window.open = (...args) => { const report = original(...args); if (report) report.print = () => {}; return report; }; });
+    const ready = context.waitForEvent('page');
+    await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
+    const report = await ready;
+    await expect(report.getByRole('row', { name: 'Fuel & DEF Total $25.00', exact: true })).toBeVisible();
+    await expect(report.getByText('Previous work week', { exact: true })).toHaveCount(0);
 });
 
 test('cloud-backed combined receipt survives cache removal and offline retry', async ({ page }) => {

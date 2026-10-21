@@ -279,8 +279,8 @@ function CalendarPicker({
     C: ReturnType<typeof useAppTheme>['C'];
 }) {
     const today = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
-    const [viewYear, setViewYear] = useState(today.getFullYear());
-    const [viewMonth, setViewMonth] = useState(today.getMonth());
+    const [viewYear, setViewYear] = useState((selectedWeekStart ?? today).getFullYear());
+    const [viewMonth, setViewMonth] = useState((selectedWeekStart ?? today).getMonth());
 
     const tripDays = useMemo(
         () => new Set(trips.map((t) => localDate(new Date(ledgerDate(t))))),
@@ -307,8 +307,9 @@ function CalendarPicker({
 
     function isInSelectedWeek(d: Date): boolean {
         if (!selectedWeekStart) return false;
-        const ws = selectedWeekStart.getTime();
-        return d.getTime() >= ws && d.getTime() < ws + 7 * 86400000;
+        const ws = computeWorkWeekStart(workPeriodStart, selectedWeekStart);
+        const end = new Date(ws); end.setDate(end.getDate() + 7);
+        return d >= ws && d < end;
     }
 
     function prevMonth() {
@@ -437,7 +438,8 @@ function TaxStatementSheet({
 
     const now = new Date();
     const reportWeeks = workWeeks(trips, flexibleExpenses, profile?.workPeriodStart ?? 'M', [profile?.workStartedAt, signedUpAt, lastWeekStartEpoch]);
-    const [savedWeek, setSavedWeek] = useState(reportWeeks.current);
+    const [savedWeekAnchor, setSavedWeek] = useState(reportWeeks.current);
+    const savedWeek = computeWorkWeekStart(profile?.workPeriodStart ?? 'M', new Date(savedWeekAnchor)).getTime();
     const lastWeek = new Date(reportWeeks.current); lastWeek.setDate(lastWeek.getDate() - 7);
     const weeklyTrips = (epoch: number) => trips.filter(row => inPeriod(ledgerDate(row), reportWeeks.range(epoch)));
 
@@ -640,6 +642,7 @@ function TaxStatementSheet({
                     {selectedPeriod === 'saved-week' && <StatementWeekPicker weeks={reportWeeks.weeks} selected={savedWeek}
                         label={reportWeeks.label} onSelect={setSavedWeek} C={C} />}
                     {selectedPeriod === 'pick-week' && <AppView accessibilityLabel="Statement week calendar">
+                        <AppText style={{ color: C.muted, marginBottom: 8 }}>Work week starts {new Date(reportWeeks.current).toLocaleDateString('en-US', { weekday: 'long' })}. Select any day in that week.</AppText>
                         <CalendarPicker trips={trips} workPeriodStart={profile?.workPeriodStart ?? 'M'} selectedWeekStart={new Date(savedWeek)}
                             onSelectWeek={week => setSavedWeek(week.getTime())} C={C} />
                         <AppText style={{ color: C.muted, marginBottom: 16 }}>{reportWeeks.label(savedWeek)}</AppText>
