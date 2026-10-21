@@ -1,5 +1,5 @@
 import { SaveNotice } from '@/components/ui/SaveNotice';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, View } from 'react-native';
 // Required: polyfills the URL API for Supabase and other libraries that depend on it.
 import {
     PlusJakartaSans_200ExtraLight,
@@ -60,6 +60,23 @@ export default function RootLayout() {
             setUserId(null);
         }
     }, [session?.user?.id, initialized, hydrated, loadFromCloud, setUserId]);
+
+    useEffect(() => {
+        if (!initialized || !hydrated || !session?.user?.id) return;
+        const refresh = () => {
+            if (AppState.currentState !== 'background') void loadFromCloud(session.user.id).catch(() => {});
+        };
+        const listener = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+        const timer = setInterval(refresh, 30000);
+        if (Platform.OS === 'web') {
+            window.addEventListener('online', refresh);
+            window.addEventListener('focus', refresh);
+        }
+        return () => {
+            listener.remove(); clearInterval(timer);
+            if (Platform.OS === 'web') { window.removeEventListener('online', refresh); window.removeEventListener('focus', refresh); }
+        };
+    }, [session?.user?.id, initialized, hydrated, loadFromCloud]);
 
     useEffect(() => {
         if (fontsLoaded) {

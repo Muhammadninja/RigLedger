@@ -1,6 +1,8 @@
 # Supabase security verification
 
-No working database was contacted or changed. No credentials are recorded here.
+The initial schema and additive cloud-ledger migrations were applied to the
+configured project. See [backend notes](BACKEND.md) and [initial repair](SUPABASE_REPAIR.md).
+No credentials are recorded here.
 
 ## Confirmed locally
 
@@ -28,9 +30,9 @@ authorization behavior, not actual GoTrue JWT issuance or Storage HTTP behavior.
 
 ## Not confirmed remotely
 
-Actual deployed schema, grants, RLS, bucket privacy, Storage HTTP authorization,
-Auth redirect URLs, JWT validation and signed URLs remain unverified. SQL files
-in Git do not establish that any policy is applied in Supabase.
+Live ledger schema/grants/RLS are inspected separately after migration. Auth
+redirect URLs, JWT issuance, bucket privacy, Storage HTTP authorization and signed
+URLs remain unverified. SQL files alone do not establish remote configuration.
 
 Docker/Supabase CLI and a designated test Supabase project were unavailable.
 Complete HTTP tests must use local Supabase or a separate test project with two

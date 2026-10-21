@@ -1,3 +1,4 @@
+import { WeekBar } from '@/components/ui/WeekBar';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { useAuthStore } from '@/store/authStore';
 import { useStorageHealth } from '@/services/localStorage';
@@ -22,9 +23,10 @@ import { colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks';
 import { useExpenseStore } from '@/store';
 import type { DetailedPeriodAnalysis, FixedDeductionItems, WeeklyBreakdown } from '@/store/expenseStore';
-import { computeWorkWeekStart } from '@/store/expenseStore';
 import type { FlexibleExpense, Trip } from '@/types';
-import { ledgerDate } from '@/utils/ledgerPeriod';
+import { inPeriod, ledgerDate } from '@/utils/ledgerPeriod';
+import { sumMoney, money } from '@/utils/validation';
+import { workWeeks } from '@/utils/workWeeks';
 import { fmt, fmtDec } from '@/utils/format';
 
 // ─── Hero ─────────────────────────────────────────────────────────────────────
@@ -112,6 +114,7 @@ function WaterfallRow({
     running,
     isTotal,
     accent,
+    icon,
     C,
 }: {
     label: string;
@@ -119,6 +122,7 @@ function WaterfallRow({
     running?: number;
     isTotal?: boolean;
     accent?: string;
+    icon?: React.ComponentProps<typeof Ionicons>['name'];
     C: AppColors;
 }) {
     if (value === 0 && !isTotal) return null;
@@ -127,7 +131,7 @@ function WaterfallRow({
             <AppView style={s.wfLeft}>
                 {!isTotal && (
                     <AppView style={[s.wfBar, { backgroundColor: (accent ?? colors.danger) + '30' }]}>
-                        <AppText style={[s.wfBarText, { color: accent ?? colors.danger }]}>−</AppText>
+                        <Ionicons name={icon ?? "remove-outline"} size={13} color={accent ?? colors.danger} />
                     </AppView>
                 )}
                 <AppText style={[s.wfLabel, { color: isTotal ? C.text : C.muted }, isTotal && s.wfLabelBold]}>
@@ -156,6 +160,7 @@ function BreakdownCard({
     fixedTotal,
     tripExpenses,
     flexExpenses,
+    fuelTotal,
     netIncome,
     days,
     C,
@@ -165,11 +170,12 @@ function BreakdownCard({
     fixedTotal: number;
     tripExpenses: number;
     flexExpenses: number;
+    fuelTotal: number;
     netIncome: number;
     days: number;
     C: AppColors;
 }) {
-    const afterTripCosts = gross - tripExpenses - flexExpenses;
+    const otherExpenses = money(tripExpenses + flexExpenses - fuelTotal);
     const isPartialWeek = days < 7;
 
     return (
@@ -193,32 +199,12 @@ function BreakdownCard({
                 <AppText style={[s.wfGrossValue, { color: C.text }]}>{fmtDec(gross)}</AppText>
             </AppView>
 
-            {/* ── Stage 1: On-road / variable costs ── */}
-            {(tripExpenses > 0 || flexExpenses > 0) && (
-                <>
-                    <AppView style={[s.breakdownDivider, { backgroundColor: C.border }]} />
-                    <AppText style={[s.wfStageLabel, { color: C.faint }]}>On-Road Costs</AppText>
-                    {tripExpenses > 0 && (
-                        <WaterfallRow C={C} label="Trip Expenses (fuel/tolls)" value={tripExpenses} accent={colors.warning} />
-                    )}
-                    {flexExpenses > 0 && (
-                        <WaterfallRow C={C} label="Violations / Fees / Other" value={flexExpenses} accent={colors.warning} />
-                    )}
-                    <AppView style={[s.wfSubtotalRow, { borderColor: C.border }]}>
-                        <AppText style={[s.wfSubtotalLabel, { color: C.muted }]}>After On-Road Costs</AppText>
-                        <AppText style={[s.wfSubtotalValue, { color: afterTripCosts >= 0 ? C.text : C.red }]}>
-                            {afterTripCosts >= 0 ? fmtDec(afterTripCosts) : `−${fmtDec(Math.abs(afterTripCosts))}`}
-                        </AppText>
-                    </AppView>
-                </>
-            )}
-
             {/* ── Stage 2: Fixed overhead ── */}
-            {fixedTotal > 0 && (
+            {(fixedTotal > 0 || tripExpenses > 0 || flexExpenses > 0) && (
                 <>
                     <AppView style={[s.breakdownDivider, { backgroundColor: C.border }]} />
                     <AppText style={[s.wfStageLabel, { color: C.faint }]}>
-                        Fixed Overhead{isPartialWeek ? ` (${days}-day proportional)` : ''}
+                        Fixed Expenses
                     </AppText>
                     {fixedItems.dispatchFee > 0 && (
                         <WaterfallRow C={C} label="Dispatch Fee" value={fixedItems.dispatchFee} accent={colors.danger} />
@@ -227,7 +213,7 @@ function BreakdownCard({
                         <WaterfallRow C={C} label="Truck Lease" value={fixedItems.truckLease} accent={colors.danger} />
                     )}
                     {fixedItems.trailerRent > 0 && (
-                        <WaterfallRow C={C} label="Trailer Rent" value={fixedItems.trailerRent} accent={colors.danger} />
+                        <WaterfallRow C={C} label="Trailer Rent" icon="cube-outline" value={fixedItems.trailerRent} accent={colors.danger} />
                     )}
                     {fixedItems.cargoInsurance > 0 && (
                         <WaterfallRow C={C} label="Cargo Insurance" value={fixedItems.cargoInsurance} accent={colors.danger} />
@@ -239,11 +225,13 @@ function BreakdownCard({
                         <WaterfallRow C={C} label="ELD" value={fixedItems.eld} accent={colors.danger} />
                     )}
                     {fixedItems.def > 0 && (
-                        <WaterfallRow C={C} label="DEF" value={fixedItems.def} accent={colors.danger} />
+                        <WaterfallRow C={C} label="DEF (fixed allowance)" icon="water-outline" value={fixedItems.def} accent={colors.danger} />
                     )}
                     {fixedItems.administrationFee > 0 && (
                         <WaterfallRow C={C} label="Admin Fee" value={fixedItems.administrationFee} accent={colors.danger} />
                     )}
+                    <WaterfallRow C={C} label="Fuel & DEF" icon="water-outline" value={fuelTotal} accent={colors.warning} />
+                    <WaterfallRow C={C} label="Other Expenses" icon="receipt-outline" value={otherExpenses} accent={colors.warning} />
                 </>
             )}
 
@@ -256,37 +244,6 @@ function BreakdownCard({
                 running={netIncome}
                 isTotal
             />
-        </AppView>
-    );
-}
-
-// ─── Stat card ────────────────────────────────────────────────────────────────
-
-function StatCard({
-    label,
-    value,
-    sub,
-    icon,
-    accent,
-    bgColor,
-    C,
-}: {
-    label: string;
-    value: string;
-    sub?: string;
-    icon: string;
-    accent: string;
-    bgColor: string;
-    C: AppColors;
-}) {
-    return (
-        <AppView style={[s.statCard, { backgroundColor: bgColor }]}>
-            <AppView style={[s.statIconWrap, { backgroundColor: accent + '20' }]}>
-                <Ionicons name={icon as any} size={16} color={accent} />
-            </AppView>
-            <AppText style={[s.statValue, { color: accent }]}>{value}</AppText>
-            {sub && <AppText style={[s.statSub, { color: accent + 'AA' }]}>{sub}</AppText>}
-            <AppText style={[s.statLabel, { color: C.muted }]}>{label}</AppText>
         </AppView>
     );
 }
@@ -452,28 +409,16 @@ export default function DashboardScreen() {
     const [mode, setMode] = useState<'week' | 'trips'>('week');
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [selectedWeek, setSelectedWeek] = useState<number | null>(null);
-    const [weeksOpen, setWeeksOpen] = useState(false);
     const workStart = profile?.workPeriodStart ?? 'M';
     const signedUpAt = useAuthStore(state => state.user?.created_at);
-    const currentWeek = computeWorkWeekStart(workStart).getTime();
-    const startCandidates = [profile?.workStartedAt, signedUpAt, lastWeekStartEpoch, ...trips.map(ledgerDate), ...flexibleExpenses.map(ledgerDate)]
-        .filter((value): value is string | number => value != null && Number.isFinite(new Date(value).getTime()))
-        .map(value => computeWorkWeekStart(workStart, new Date(value)).getTime());
-    const firstWorkWeek = startCandidates.length ? startCandidates.reduce((earliest, start) => Math.min(earliest, start), currentWeek) : currentWeek;
-    const weekStarts = Array.from(new Set([currentWeek, ...[...trips, ...flexibleExpenses]
-        .filter(item => Number.isFinite(new Date(ledgerDate(item)).getTime()))
-        .map(item => computeWorkWeekStart(workStart, new Date(ledgerDate(item))).getTime())]))
-        .sort((a, b) => b - a);
+    const signedIn = useAuthStore(state => Boolean(state.user));
+    const cloudLoaded = useExpenseStore(state => state.cloudLoaded);
+    const weekOptions = workWeeks(trips, flexibleExpenses, workStart, [profile?.workStartedAt, signedUpAt, lastWeekStartEpoch]);
+    const currentWeek = weekOptions.current;
+    const weekStarts = weekOptions.weeks;
     const activeWeek = selectedWeek !== null && weekStarts.includes(selectedWeek) ? selectedWeek : currentWeek;
     const historical = activeWeek !== currentWeek;
-    const weekLabel = (epoch: number) => {
-        const start = new Date(epoch);
-        const end = new Date(start); end.setDate(end.getDate() + 6);
-        const year = end.getFullYear();
-        const number = Math.round((epoch - firstWorkWeek) / 604800000) + 1;
-        const date = (value: Date) => value.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-        return `${epoch === currentWeek ? 'Current Week · ' : ''}Week ${number} · ${date(start)} – ${date(end)}, ${year}`;
-    };
+    const weekLabel = (epoch: number) => `${epoch === currentWeek ? 'Current Week · ' : ''}${weekOptions.label(epoch)}`;
 
     const toggleTrip = (id: string) => {
         setSelectedIds((prev) => {
@@ -506,6 +451,11 @@ export default function DashboardScreen() {
     const displayMiles = mode === 'trips'
         ? selectedTrips.reduce((s, t) => s + (t.totalMiles ?? 0), 0)
         : weekBd.totalMiles;
+
+    const selectedPeriod = weekOptions.range(activeWeek);
+    const periodTrips = mode === 'trips' ? selectedTrips : trips.filter(trip => inPeriod(ledgerDate(trip), selectedPeriod));
+    const periodStandalone = mode === 'trips' ? [] : flexibleExpenses.filter(expense => inPeriod(ledgerDate(expense), selectedPeriod));
+    const displayFuel = sumMoney([...periodTrips.flatMap(trip => trip.expenses), ...periodStandalone].filter(expense => expense.type === 'fuel').map(expense => expense.amount));
 
     // Performance metrics
     const payPerMile = displayMiles > 0 ? displayGross / displayMiles : null;
@@ -554,6 +504,9 @@ export default function DashboardScreen() {
                     </TouchableOpacity>
                 )}
 
+                {signedIn && !cloudLoaded && <AppView style={{ padding: 12, marginBottom: 12, backgroundColor: C.orangeFaint, borderRadius: 12 }}>
+                    <AppText accessibilityRole="alert" style={{ color: C.orange }}>Showing cached records while cloud history loads. Totals may be incomplete until connected.</AppText>
+                </AppView>}
                 {storageError ? <AppText accessibilityRole="alert" style={{ color: C.red, padding: 12 }}>{storageError}</AppText> : null}
                 {syncError ? <AppView style={{ padding: 12 }}>
                     <AppText accessibilityRole="alert" style={{ color: C.red }}>{syncError}</AppText>
@@ -584,24 +537,8 @@ export default function DashboardScreen() {
                     ))}
                 </AppView>
 
-                {mode === 'week' && (
-                    <AppView style={{ marginBottom: 16 }}>
-                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Select week" accessibilityState={{ expanded: weeksOpen }}
-                            onPress={() => setWeeksOpen(!weeksOpen)}
-                            style={{ padding: 16, borderRadius: 14, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                            <Ionicons name="calendar-outline" size={18} color={C.orange} />
-                            <AppText style={{ color: C.text, flex: 1 }}>{weekLabel(activeWeek)}</AppText>
-                            <Ionicons name={weeksOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.muted} />
-                        </TouchableOpacity>
-                        {weeksOpen && <ScrollView style={{ maxHeight: 280, backgroundColor: C.card, borderRadius: 14 }} nestedScrollEnabled>
-                            {weekStarts.map(epoch => <TouchableOpacity key={epoch} accessibilityRole="button" accessibilityState={{ selected: epoch === activeWeek }}
-                                onPress={() => { setSelectedWeek(epoch === currentWeek ? null : epoch); setWeeksOpen(false); }}
-                                style={{ padding: 16, minHeight: 48 }}>
-                                <AppText style={{ color: epoch === activeWeek ? C.orange : C.text }}>{weekLabel(epoch)}</AppText>
-                            </TouchableOpacity>)}
-                        </ScrollView>}
-                    </AppView>
-                )}
+                {mode === 'week' && <WeekBar weeks={weekStarts} current={currentWeek} selected={activeWeek} label={weekLabel}
+                    onSelect={epoch => setSelectedWeek(epoch === currentWeek ? null : epoch)} C={C} accessibilityLabel="Select week" />}
 
                 {/* ── Trip selector (shown in trips mode) ─────────────────── */}
                 {mode === 'trips' && (
@@ -634,24 +571,16 @@ export default function DashboardScreen() {
                             fixedTotal={displayFixedTotal}
                             tripExpenses={displayTripExp}
                             flexExpenses={displayFlexExp}
+                            fuelTotal={displayFuel}
                             netIncome={displayNet}
                             days={displayDays}
                         />
+                        {mode === 'week' && <AppView accessibilityLabel="Pay per mile" style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 20, borderRadius: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }}>
+                            <Ionicons name="speedometer-outline" size={15} color={C.orange} />
+                            <AppText style={{ color: C.muted, fontSize: 12 }}>Pay / Mile</AppText>
+                            <AppText style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{payPerMile !== null ? `$${payPerMile.toFixed(2)}` : '—'}</AppText>
+                        </AppView>}
                         </AppView>
-                    </AppView>
-                )}
-
-                {/* ── Pay/Mile (week mode only) ──────────────────────────────── */}
-                {mode === 'week' && (
-                    <AppView style={s.statsRow}>
-                        <StatCard
-                            C={C}
-                            label="Pay / Mile"
-                            value={payPerMile !== null ? `$${payPerMile.toFixed(2)}` : '—'}
-                            icon="speedometer-outline"
-                            accent={colors.infoDark}
-                            bgColor={C.card}
-                        />
                     </AppView>
                 )}
 

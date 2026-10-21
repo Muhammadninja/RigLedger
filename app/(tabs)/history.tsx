@@ -1,3 +1,4 @@
+import { WeekBar } from '@/components/ui/WeekBar';
 import { PAYMENTS_CONFIGURED } from '@/store/subscriptionStore';
 import { confirmDelete as confirmRemoval, notify } from '@/utils/alerts';
 import { AppText, AppView } from '@/components/ui';
@@ -21,6 +22,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme, usePaywall } from '@/hooks';
 import { computeWorkWeekStart, useExpenseStore } from '@/store';
 import type { DayOfWeek, DriverProfile, FlexibleExpense, Trip } from '@/types';
+import { useAuthStore } from '@/store/authStore';
+import { workWeeks } from '@/utils/workWeeks';
 import { calcDetailedPeriodAnalysis } from '@/store/expenseStore';
 import { allRecordsPeriod, inPeriod, ledgerDate, type LedgerPeriod } from '@/utils/ledgerPeriod';
 import { sumMoney, localDate } from '@/utils/validation';
@@ -388,7 +391,7 @@ function CalendarPicker({
 
 // ─── Tax Statement Sidebar ────────────────────────────────────────────────────
 
-type TaxPeriodKey = 'current-filter' | 'this-month' | 'last-month' | 'this-year' | 'all-time';
+type TaxPeriodKey = 'this-week' | 'last-week' | 'saved-week' | 'current-filter' | 'this-month' | 'last-month' | 'this-year' | 'all-time';
 
 const SHEET_H = Dimensions.get('window').height * 0.78;
 
@@ -411,7 +414,9 @@ function TaxStatementSheet({
     C: ReturnType<typeof useAppTheme>['C'];
     isDark: boolean;
 }) {
-    const { flexibleExpenses, fixedExpenses } = useExpenseStore();
+    const { flexibleExpenses, fixedExpenses, lastWeekStartEpoch, cloudLoaded } = useExpenseStore();
+    const signedIn = useAuthStore(state => Boolean(state.user));
+    const signedUpAt = useAuthStore(state => state.user?.created_at);
     const slideY = useRef(new Animated.Value(SHEET_H)).current;
     const scrimOpacity = useRef(new Animated.Value(0)).current;
     const [selectedPeriod, setSelectedPeriod] = useState<TaxPeriodKey>('current-filter');
@@ -431,8 +436,15 @@ function TaxStatementSheet({
     }, [visible]);
 
     const now = new Date();
+    const reportWeeks = workWeeks(trips, flexibleExpenses, profile?.workPeriodStart ?? 'M', [profile?.workStartedAt, signedUpAt, lastWeekStartEpoch]);
+    const [savedWeek, setSavedWeek] = useState(reportWeeks.current);
+    const lastWeek = new Date(reportWeeks.current); lastWeek.setDate(lastWeek.getDate() - 7);
+    const weeklyTrips = (epoch: number) => trips.filter(row => inPeriod(ledgerDate(row), reportWeeks.range(epoch)));
 
     const PERIODS: { key: TaxPeriodKey; label: string; icon: string; getTrips: () => Trip[] }[] = [
+        { key: 'this-week', label: `This Week · ${reportWeeks.label(reportWeeks.current)}`, icon: 'calendar-outline', getTrips: () => weeklyTrips(reportWeeks.current) },
+        { key: 'last-week', label: `Last Week · ${reportWeeks.label(lastWeek.getTime())}`, icon: 'time-outline', getTrips: () => weeklyTrips(lastWeek.getTime()) },
+        { key: 'saved-week', label: 'Saved Week', icon: 'archive-outline', getTrips: () => weeklyTrips(savedWeek) },
         {
             key: 'current-filter',
             label: 'Current Filter',
@@ -480,7 +492,10 @@ function TaxStatementSheet({
     const activePeriod = PERIODS.find((p) => p.key === selectedPeriod)!;
     const periodTrips = activePeriod.getTrips();
     const gross = periodTrips.reduce((s, t) => s + (t.grossPay ?? 0), 0);
-    const reportPeriod = selectedPeriod === 'current-filter' ? currentPeriod
+    const reportPeriod = selectedPeriod === 'this-week' ? reportWeeks.range(reportWeeks.current)
+        : selectedPeriod === 'last-week' ? reportWeeks.range(lastWeek.getTime())
+        : selectedPeriod === 'saved-week' ? reportWeeks.range(savedWeek)
+        : selectedPeriod === 'current-filter' ? currentPeriod
         : selectedPeriod === 'all-time' ? allRecordsPeriod(trips, flexibleExpenses)
         : selectedPeriod === 'this-year' ? { since: new Date(now.getFullYear(), 0, 1), until: new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999) }
         : selectedPeriod === 'last-month' ? { since: new Date(now.getFullYear(), now.getMonth() - 1, 1), until: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999) }
@@ -490,7 +505,8 @@ function TaxStatementSheet({
     const expenses = analysis.totalDeductions;
     const fixedLabels: Record<string, string> = { dispatchFee: 'Dispatch Fee', cargoInsurance: 'Cargo Insurance', administrationFee: 'Administration Fee', ifta: 'IFTA', eld: 'ELD', def: 'DEF', truckLease: 'Truck Lease', trailerRent: 'Trailer Rent' };
     const statementCosts = { standalone: periodStandalone, fixedItems: Object.fromEntries(Object.entries(analysis.itemizedFixed).map(([key, value]) => [fixedLabels[key] ?? key, value])) };
-    const hasRecords = periodTrips.length > 0 || periodStandalone.length > 0;
+    const hasRecords = (!signedIn || cloudLoaded) && (periodTrips.length > 0 || periodStandalone.length > 0 || selectedPeriod.endsWith('week'));
+    const reportLabel = selectedPeriod === 'saved-week' ? reportWeeks.label(savedWeek) : activePeriod.label;
     const net = gross - expenses;
     const miles = periodTrips.reduce((s, t) => s + (t.totalMiles ?? 0), 0);
 
@@ -498,7 +514,7 @@ function TaxStatementSheet({
         if (pdfLoading || !hasRecords) return;
         setPdfLoading(true);
         try {
-            await generateAndShareStatement(periodTrips, profile ?? null, activePeriod.label, statementCosts);
+            await generateAndShareStatement(periodTrips, profile ?? null, reportLabel, statementCosts);
         } catch {
             notify('Error', 'Could not generate PDF. Please try again.');
         } finally {
@@ -620,6 +636,10 @@ function TaxStatementSheet({
                         </AppView>
                     )}
 
+                    {selectedPeriod === 'saved-week' && <WeekBar weeks={reportWeeks.weeks} current={reportWeeks.current} selected={savedWeek}
+                        label={reportWeeks.label} onSelect={setSavedWeek} C={C} accessibilityLabel="Select statement week" />}
+
+                    {signedIn && !cloudLoaded && <AppText accessibilityRole="alert" style={{ color: C.orange, padding: 12 }}>Connect to load full cloud history before printing a statement.</AppText>}
                     {/* Trips count for selected period */}
                     <AppView style={[xStyles.tripsCountBar, { backgroundColor: C.card, borderColor: C.border }]}>
                         <Ionicons name="car-outline" size={15} color={C.muted} />
@@ -628,7 +648,7 @@ function TaxStatementSheet({
                             {' trip'}{periodTrips.length !== 1 ? 's' : ''} selected
                         </AppText>
                         <AppText style={[xStyles.tripsCountPeriod, { color: C.muted }]}>
-                            {activePeriod.label}
+                            {reportLabel}
                         </AppText>
                     </AppView>
 
@@ -657,7 +677,7 @@ function TaxStatementSheet({
                             </AppText>
                             {!pdfLoading && (
                                 <AppText style={xStyles.generateBtnSub}>
-                                    {periodTrips.length} trip{periodTrips.length !== 1 ? 's' : ''} · {activePeriod.label}
+                                    {periodTrips.length} trip{periodTrips.length !== 1 ? 's' : ''} · {reportLabel}
                                 </AppText>
                             )}
                         </AppView>

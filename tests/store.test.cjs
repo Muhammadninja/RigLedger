@@ -12,7 +12,7 @@ before(async () => {
     await pause(); initial = store.getState();
 });
 beforeEach(() => {
-    globalThis.__cloud = { syncProfileUp: async () => {}, syncFixedExpensesUp: async () => {}, syncTripUp: async () => {}, deleteTripRemote: async () => {}, fetchProfile: async () => null, fetchFixedExpenses: async () => null, fetchTrips: async () => [] };
+    globalThis.__cloud = { syncProfileUp: async () => 1, syncFixedExpensesUp: async () => 1, syncTripUp: async () => 1, deleteTripRemote: async () => 1, syncStandaloneUp: async () => 1, deleteStandaloneRemote: async () => 1, syncDriverInfoUp: async () => 1, fetchProfile: async () => null, fetchFixedExpenses: async () => null, fetchTrips: async () => [] };
     store.setState({ ...initial, accounts: {}, trips: [], flexibleExpenses: [], syncQueue: [], userId: null, isSyncing: false, syncError: null });
 });
 test('trip and expense CRUD persist and calculations preserve cents', async () => {
@@ -69,14 +69,14 @@ test('cloud failure retains queued operation and retries successfully', async ()
     store.getState().setUserId('test-user');
     store.getState().addTrip(trip()); await pause();
     assert.equal(store.getState().syncQueue.length, 1); assert.ok(store.getState().syncError);
-    globalThis.__cloud.syncTripUp = async () => {};
+    globalThis.__cloud.syncTripUp = async () => 1;
     await store.getState().processSyncQueue(); assert.equal(store.getState().syncQueue.length, 0);
 });
 test('new edits during sync are retained and uploaded in order', async () => {
     let release; const uploads = [];
     globalThis.__cloud.syncTripUp = async (_user, value) => { uploads.push(value.grossPay); if (uploads.length === 1) await new Promise(resolve => { release = resolve; }); };
     store.getState().setUserId('test-user');
-    const id = store.getState().addTrip(trip(100));
+    const id = store.getState().addTrip(trip(100)); await pause();
     store.getState().updateTrip(id, { grossPay: 200 }); release(); await pause(); await pause();
     assert.deepEqual(uploads, [100, 200]); assert.equal(store.getState().syncQueue.length, 0);
 });
@@ -112,4 +112,80 @@ test('a cloud read cannot resurrect a trip deleted while the read was pending', 
     const reading = store.getState().loadFromCloud('test-user');
     store.getState().removeTrip(id); await pause(); release([staleTrip]); await reading;
     assert.equal(store.getState().trips.length, 0);
+});
+
+test('standalone receipts sync once, edits advance the known revision, deletes stay queued offline', async () => {
+    const writes = [];
+    globalThis.__cloud.syncStandaloneUp = async (user, value, write) => { writes.push({ user, value, write }); return write.revision + 1; };
+    store.getState().setUserId('receipt-user');
+    store.getState().addFlexibleExpense({ ...expense(120), fuelType: 'Diesel', dieselAmount: 100, defAmount: 20 });
+    await pause();
+    const id = store.getState().flexibleExpenses[0].id;
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].value.defAmount, 20);
+    store.getState().updateFlexibleExpense(id, { amount: 130, dieselAmount: 110 });
+    await pause();
+    assert.equal(writes[1].write.revision, 1);
+    globalThis.__cloud.deleteStandaloneRemote = async () => { throw new Error('offline'); };
+    store.getState().removeFlexibleExpense(id);
+    await pause();
+    assert.equal(store.getState().syncQueue[0].type, 'delete_expense');
+    assert.equal(store.getState().syncQueue[0].baseRevision, 2);
+});
+
+test('switching accounts stops an old worker before it sends additional records', async () => {
+    const writes = []; let release;
+    globalThis.__cloud.syncTripUp = async (user, value) => { writes.push([user, value.grossPay]); if (writes.length === 1) await new Promise(resolve => { release = resolve; }); return 1; };
+    store.getState().setUserId('a'); store.getState().addTrip(trip(10)); await pause();
+    store.getState().addTrip(trip(20)); store.getState().setUserId('b');
+    release(); await pause();
+    assert.deepEqual(writes, [['a', 10]]);
+    assert.equal(store.getState().trips.length, 0);
+    assert.equal(store.getState().accounts.a.syncQueue.length, 2);
+});
+
+test('legacy local records survive cloud loading and require explicit import', async () => {
+    store.getState().addTrip(trip(75)); store.getState().addFlexibleExpense(expense(12));
+    store.getState().setUserId('import-user');
+    await store.getState().loadFromCloud('import-user');
+    assert.equal(store.getState().trips.length, 0);
+    assert.equal(store.getState().accounts.local.trips.length, 1);
+    store.getState().importLocalData(); await pause();
+    assert.equal(store.getState().trips[0].grossPay, 75);
+    assert.equal(store.getState().flexibleExpenses[0].amount, 12);
+    assert.equal(store.getState().accounts.local.trips.length, 1);
+    assert.equal(store.getState().syncQueue.length, 0);
+});
+
+test('disk cache is bounded for backed-up data and retains every unbacked record', async () => {
+    store.getState().setUserId('cache-user');
+    const trips = Array.from({ length: 1300 }, (_, index) => ({ ...trip(index), id: `cloud-${index}`, expenses: [] }));
+    const cloudVersions = Object.fromEntries(trips.map(row => [`trip:${row.id}`, 1]));
+    const unsaved = { ...trip(999), id: 'legacy-unbacked', expenses: [] };
+    store.setState({ trips: [...trips, unsaved], cloudVersions });
+    await pause();
+    const saved = JSON.parse(globalThis.__storage.get('rigledger-expense-store')).state;
+    assert.ok(saved.trips.length <= 101);
+    assert.ok(saved.trips.some(row => row.id === 'legacy-unbacked'));
+    assert.equal(store.getState().trips.length, 1301); // calculations retain full loaded history
+});
+
+test('newer cloud reads win when two refreshes finish out of order', async () => {
+    store.getState().setUserId('read-user');
+    let release; let count = 0;
+    const snapshot = grossPay => ({ profile: null, fixedExpenses: null, driverInfo: null, flexibleExpenses: [], trips: [{ ...trip(grossPay), id: 'one', expenses: [] }], versions: { 'trip:one': grossPay } });
+    globalThis.__cloud.fetchCloudSnapshot = async () => ++count === 1 ? new Promise(resolve => { release = resolve; }) : snapshot(200);
+    const first = store.getState().loadFromCloud('read-user');
+    await store.getState().loadFromCloud('read-user');
+    release(snapshot(100)); await first;
+    assert.equal(store.getState().trips[0].grossPay, 200);
+});
+test('explicit work-week assignment overrides actual dates without moving or duplicating receipts', () => {
+    store.getState().addTrip({ ...trip(1000), date: '2026-10-11T12:00:00', workWeekStart: '2026-09-28' });
+    store.getState().addFlexibleExpense({ ...expense(120, '2026-10-11T12:00:00'), workWeekStart: '2026-09-28' });
+    const previous = store.getState().getWeeklyBreakdown(new Date(2026, 8, 30));
+    const current = store.getState().getWeeklyBreakdown(new Date(2026, 9, 11));
+    assert.equal(previous.grossIncome, 1000); assert.equal(previous.flexibleDeductions, 120);
+    assert.equal(current.grossIncome, 0); assert.equal(current.flexibleDeductions, 0);
+    assert.equal(store.getState().trips[0].date, '2026-10-11T12:00:00');
 });

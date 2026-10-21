@@ -15,7 +15,7 @@ let started = false;
 try {
     run('initdb', ['-D', data, '-U', 'rls_test_admin', '-A', 'trust', '--no-locale']);
     run('pg_ctl', ['-D', data, '-l', path.join(root, 'postgres.log'), '-o', `-F -k ${socket} -h ''`, '-w', 'start']); started = true;
-    for (const file of ['supabase/tests/bootstrap.sql', 'supabase/migrations/202610110001_ledger.sql', 'supabase/migrations/202610110002_private_receipts.sql', 'supabase/tests/isolation.sql']) {
+    for (const file of ['supabase/tests/bootstrap.sql', 'supabase/migrations/202610110001_ledger.sql', 'supabase/migrations/202610110002_private_receipts.sql', 'supabase/tests/isolation.sql', 'supabase/migrations/202610210001_cloud_ledger.sql', 'supabase/tests/cloud_ledger.sql']) {
         run('psql', ['-h', socket, '-U', 'rls_test_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-f', file]);
     }
     console.log('PASS: migrations and RLS isolation assertions on disposable local PostgreSQL (two user fixtures, authenticated and anon roles).');

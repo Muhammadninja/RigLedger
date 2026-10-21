@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/store/authStore';
+import { useExpenseStore } from '@/store/expenseStore';
 import { notify } from '@/utils/alerts';
 import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
@@ -33,6 +34,14 @@ export default function ProfileScreen() {
     const user = useAuthStore(s => s.user);
     const signOut = useAuthStore(s => s.signOut);
     const [signingOut, setSigningOut] = React.useState(false);
+    const ledger = useExpenseStore();
+    const [cloudBusy, setCloudBusy] = React.useState(false);
+    const refreshCloud = async (action: () => void | Promise<void>) => {
+        setCloudBusy(true);
+        try { await action(); } catch (error) { notify('Cloud sync', error instanceof Error ? error.message : 'Please try again.'); }
+        finally { setCloudBusy(false); }
+    };
+    const localRecordCount = (ledger.accounts.local?.trips.length ?? 0) + (ledger.accounts.local?.flexibleExpenses.length ?? 0);
 
     const {
         C, isDark,
@@ -76,6 +85,25 @@ export default function ProfileScreen() {
                     }} style={{ paddingVertical: 12 }}>
                         <AppText style={{ color: C.orange }}>{user ? 'Sign Out' : 'Sign In for Cloud Sync'}</AppText>
                     </TouchableOpacity>
+                    {user && <AppView style={{ gap: 12 }}>
+                        <AppText style={{ color: C.muted }}>
+                            {ledger.isSyncing ? 'Syncing changes…' : ledger.syncQueue.length ? `${ledger.syncQueue.length} changes awaiting cloud backup` : ledger.lastSyncedAt ? 'Cloud backup up to date' : 'Loading cloud backup…'}
+                        </AppText>
+                        <AppText style={{ color: C.muted }}>This device keeps a small offline cache. Full history loads from your account when online.</AppText>
+                        {ledger.syncError && <AppText accessibilityRole="alert" style={{ color: C.red }}>{ledger.syncError}</AppText>}
+                        <TouchableOpacity accessibilityRole="button" disabled={cloudBusy || ledger.isSyncing} onPress={() => void refreshCloud(async () => { await ledger.processSyncQueue(); await ledger.loadFromCloud(user.id); })} style={{ minHeight: 44, justifyContent: 'center' }}>
+                            <AppText style={{ color: C.orange }}>Sync now</AppText>
+                        </TouchableOpacity>
+                        {ledger.syncConflict && <AppView style={{ gap: 12 }}>
+                            <AppText style={{ color: C.text }}>A record changed on another device: {ledger.syncConflict}. Choose which version to keep.</AppText>
+                            <TouchableOpacity accessibilityRole="button" disabled={cloudBusy} onPress={() => void refreshCloud(() => ledger.resolveSyncConflict('device'))} style={{ minHeight: 44 }}><AppText style={{ color: C.orange }}>Use my device edit</AppText></TouchableOpacity>
+                            <TouchableOpacity accessibilityRole="button" disabled={cloudBusy} onPress={() => void refreshCloud(() => ledger.resolveSyncConflict('cloud'))} style={{ minHeight: 44 }}><AppText style={{ color: C.orange }}>Use cloud version</AppText></TouchableOpacity>
+                        </AppView>}
+                        {localRecordCount > 0 && <AppView style={{ gap: 8 }}>
+                            <AppText style={{ color: C.muted }}>{localRecordCount} records from local mode are available on this device. Your local source is preserved.</AppText>
+                            <TouchableOpacity accessibilityRole="button" disabled={cloudBusy || !ledger.cloudLoaded} onPress={() => void refreshCloud(() => ledger.importLocalData())} style={{ minHeight: 44, justifyContent: 'center' }}><AppText style={{ color: C.orange }}>Back up local records to this account</AppText></TouchableOpacity>
+                        </AppView>}
+                    </AppView>}
                 </AppView>
 
 

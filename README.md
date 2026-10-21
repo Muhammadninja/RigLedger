@@ -65,9 +65,13 @@ applied on 2026-10-20; see [repair details](docs/SUPABASE_REPAIR.md).
 - Monthly fixed overhead is approximated as monthly amount / 4.33 per week.
   Selected-trip overhead is prorated by inclusive calendar days. Tax is an
   estimate, not a tax filing calculation. These business rules need owner review.
-- Local expenses survive week rollover. Weekly totals include the current week;
-  past records remain stored. Standalone expenses are stored locally and are
-  not included in the current cloud trip schema or trip statement.
+- Expenses survive week rollover. Signed-in accounts sync trips, standalone
+  expenses, driver setup and personal details to Supabase. Existing local-mode
+  records can be backed up from Profile without clearing their source.
+  Device storage keeps a bounded cache of confirmed cloud records and retains
+  pending edits. See [backend and recovery details](docs/BACKEND.md).
+- Weekly statements include trip expenses, standalone expenses and fixed costs.
+  An explicit work-week assignment preserves the actual trip/receipt date.
 - Receipt upload/view and production billing are not implemented. Payment UI
   explicitly reports unavailable; history and exports are accessible locally.
 - Cloud Auth, password recovery completion, sync and native printing need a

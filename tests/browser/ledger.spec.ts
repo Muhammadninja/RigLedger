@@ -176,12 +176,10 @@ test('saved week selection updates dashboard totals and returns to current week'
         localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
     });
     await page.reload();
-    await page.getByRole('button', { name: 'Select week', exact: true }).click();
     await page.getByRole('button', { name: 'Week 1 · Jan 5 – Jan 11, 2026', exact: true }).click();
     await expect(page.getByText('$1,500.00', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('$1,350.00', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('from 1 trip in selected week', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Select week', exact: true }).click();
     await page.getByRole('button', { name: /^Current Week · Week/ }).click();
     await expect(page.getByText('No trips logged this week', { exact: true })).toBeVisible();
 });
@@ -233,6 +231,97 @@ test('history and printed statement include standalone fuel instead of zero expe
     await expect(report.getByRole('heading', { name: 'Standalone Expenses', exact: true })).toBeVisible();
     await expect(report.getByText('Diesel: $100.00 · DEF: $20.00', { exact: false })).toBeVisible();
     await expect(report.getByText('$120.00', { exact: true }).first()).toBeVisible();
+});
+
+test('weekly statement uses assigned week and reconciles fuel, trip, and fixed expenses', async ({ page, context }) => {
+    await page.evaluate(() => {
+        const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
+        data.state.trips = [{ id: 'weekly-trip', name: 'Previous week load', date: '2026-10-11T12:00:00Z', workWeekStart: '2026-09-28', grossPay: 1000, totalMiles: 100, distanceTrackingMethod: 'manual', expenses: [{ id: 'toll', type: 'toll', description: 'Trip toll', date: '2026-10-11T12:00:00Z', amount: 10 }] }];
+        data.state.flexibleExpenses = [
+            { id: 'fuel', type: 'fuel', description: 'Weekly receipt', date: '2026-10-11T12:00:00Z', workWeekStart: '2026-09-28', amount: 120, dieselAmount: 100, defAmount: 20, fuelType: 'Diesel' },
+            { id: 'outside-week', type: 'other', description: 'Outside selected week', date: '2026-09-21T12:00:00Z', amount: 999 },
+        ];
+        data.state.fixedExpenses.administrationFee = 70;
+        localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
+    });
+    await page.reload();
+    await page.getByText('History', { exact: true }).click();
+    await page.getByText('Last Week', { exact: true }).click();
+    await page.getByText('Statements', { exact: true }).click();
+    await page.getByText(/^Last Week · Week/).click();
+    await page.evaluate(() => { const original = window.open; window.open = (...args) => { const report = original(...args); if (report) report.print = () => {}; return report; }; });
+    const reportReady = context.waitForEvent('page');
+    await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
+    const report = await reportReady;
+    await expect(report.getByRole('row', { name: 'Total Expenses $200.00', exact: true })).toBeVisible();
+    await expect(report.getByRole('row', { name: 'Net Income $800.00', exact: true })).toBeVisible();
+    await expect(report.getByText('Outside selected week', { exact: true })).toHaveCount(0);
+    await expect(report.getByText('Diesel: $100.00 · DEF: $20.00', { exact: false })).toBeVisible();
+    await page.getByText('Saved Week', { exact: true }).click();
+    await page.getByRole('button', { name: /Week \d+ · Sep 28 – Oct 4, 2026/ }).click();
+    const savedReportReady = context.waitForEvent('page');
+    await page.getByRole('button', { name: 'Export Trip Statement', exact: true }).click();
+    const savedReport = await savedReportReady;
+    await expect(savedReport.getByRole('row', { name: 'Total Expenses $200.00', exact: true })).toBeVisible();
+});
+
+test('cloud-backed combined receipt survives cache removal and offline retry', async ({ page }) => {
+    const userId = '11111111-1111-4111-8111-111111111111';
+    const user = { id: userId, aud: 'authenticated', role: 'authenticated', email: 'tester@example.invalid', app_metadata: { provider: 'email', providers: ['email'] }, user_metadata: {}, created_at: '2026-10-01T12:00:00Z' };
+    const tables: Record<string, any[]> = { profiles: [], fixed_expenses: [], driver_details: [], trips: [], standalone_expenses: [] };
+    let offline = false;
+    await page.route('https://dbsfitwopmekqvwuipxu.supabase.co/**', async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname.startsWith('/auth/')) return route.fulfill({ json: user });
+        if (offline) return route.fulfill({ status: 503, json: { message: 'Test offline' } });
+        const table = url.pathname.split('/').pop()!;
+        let rows = tables[table] ?? [];
+        const method = route.request().method();
+        if (method === 'POST') {
+            const payload = route.request().postDataJSON();
+            if (rows.some(row => row.id === payload.id)) return route.fulfill({ status: 409, json: { code: '23505', message: 'duplicate' } });
+            const row = { ...payload, revision: 1 }; rows.push(row); tables[table] = rows;
+            return route.fulfill({ status: 201, json: [row] });
+        }
+        for (const [key, value] of url.searchParams) {
+            if (value.startsWith('eq.')) rows = rows.filter(row => String(row[key]) === value.slice(3));
+            if (value.startsWith('gt.')) rows = rows.filter(row => row[key] > value.slice(3));
+        }
+        if (method === 'PATCH') {
+            const payload = route.request().postDataJSON();
+            rows.forEach(row => Object.assign(row, payload, { revision: row.revision + 1 }));
+        }
+        return route.fulfill({ json: route.request().headers().accept?.includes('vnd.pgrst.object') ? rows[0] ?? null : rows.slice(0, Number(url.searchParams.get('limit') ?? 500)) });
+    });
+    await page.evaluate(({ user, userId }) => {
+        const token = `${btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))}.${btoa(JSON.stringify({ sub: userId, role: 'authenticated', exp: 4102444800 }))}.test-signature`;
+        localStorage.setItem('sb-dbsfitwopmekqvwuipxu-auth-token', JSON.stringify({ access_token: token, refresh_token: 'test-refresh', expires_at: 4102444800, expires_in: 3600, token_type: 'bearer', user }));
+    }, { user, userId });
+    await page.reload();
+    await page.getByText('Profile', { exact: true }).last().click();
+    await expect(page.getByText('Signed in: tester@example.invalid')).toBeVisible();
+    await page.getByText('Dashboard', { exact: true }).click();
+    offline = true;
+    await openExpense(page);
+    await page.getByText('Fuel', { exact: true }).click();
+    await page.getByLabel('Expense amount', { exact: true }).fill('100');
+    await page.getByText('DEF included on this receipt', { exact: true }).click();
+    await page.getByLabel('DEF price per gallon', { exact: true }).fill('4');
+    await page.getByLabel('DEF gallons', { exact: true }).fill('5');
+    await page.getByLabel('Expense note').fill('Offline receipt');
+    await page.getByRole('button', { name: 'Add Expense', exact: true }).click();
+    await expect.poll(async () => (await state(page)).syncQueue.length).toBe(1);
+    offline = false;
+    await page.getByText('Profile', { exact: true }).last().click();
+    await page.getByRole('button', { name: 'Sync now', exact: true }).click();
+    await expect.poll(() => tables.standalone_expenses.length).toBe(1);
+    await expect.poll(async () => (await state(page)).syncQueue.length).toBe(0);
+    // Test-only cache removal simulates a fresh device. No real account is used.
+    await page.evaluate(() => localStorage.removeItem('rigledger-expense-store'));
+    await page.goto('/');
+    await page.reload();
+    await expect(page.getByText('Offline receipt', { exact: true })).toBeVisible();
+    expect((await state(page)).flexibleExpenses[0]).toMatchObject({ amount: 120, dieselAmount: 100, defAmount: 20 });
 });
 
 test('storage quota failure shows an error instead of success', async ({ page }) => {
