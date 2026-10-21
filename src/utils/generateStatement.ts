@@ -56,7 +56,7 @@ export function buildHTML(trips: Trip[], profile: DriverProfile | null, periodLa
 
     const expenseRows = trips.flatMap(trip => trip.expenses.map(expense => `<tr>
         <td>${escapeHTML(trip.name)}</td><td>${fmtDate(expense.date)}</td>
-        <td>${escapeHTML(expense.fuelType ?? expense.type)}</td><td>${escapeHTML(expense.description)}</td>
+        <td>${escapeHTML(expense.defAmount != null ? 'Diesel + DEF' : expense.fuelType ?? expense.type)}</td><td>${escapeHTML(expense.description)}${expense.defAmount != null && expense.dieselAmount != null ? `<br>Diesel: ${currency(expense.dieselAmount)} · DEF: ${currency(expense.defAmount)}` : ''}</td>
         <td class="num">${currency(expense.amount)}</td></tr>`)).join('');
 
     return `<!DOCTYPE html>

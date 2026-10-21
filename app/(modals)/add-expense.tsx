@@ -54,7 +54,7 @@ export default function AddExpenseModal() {
     const [date, setDate] = useState(existing ? localDate(new Date(existing.date)) : localDate());
     const [selectedType, setSelectedType] = useState<FlexibleExpenseType>(existing?.type ?? 'other');
     const [amount, setAmount] = useState(
-        existing ? String(existing.amount) : ''
+        existing ? String(existing.dieselAmount ?? existing.amount) : ''
     );
     const [description, setDescription] = useState(
         existing?.description ?? ''
@@ -72,10 +72,10 @@ export default function AddExpenseModal() {
         existing?.totalGallons != null ? String(existing.totalGallons) : ''
     );
 
-    // DEF alongside Diesel (not shown in edit mode — DEF is a separate expense)
-    const [includeDef, setIncludeDef] = useState(false);
-    const [defPricePerGallon, setDefPricePerGallon] = useState('');
-    const [defTotalGallons, setDefTotalGallons] = useState('');
+    // Diesel and DEF share one receipt and expense total.
+    const [includeDef, setIncludeDef] = useState(Boolean(existing?.defAmount));
+    const [defPricePerGallon, setDefPricePerGallon] = useState(existing?.defPricePerGallon != null ? String(existing.defPricePerGallon) : '');
+    const [defTotalGallons, setDefTotalGallons] = useState(existing?.defTotalGallons != null ? String(existing.defTotalGallons) : '');
 
     const selectedMeta = EXPENSE_TYPES_LIST.find((t) => t.type === selectedType)!;
     const isFuel = selectedType === 'fuel';
@@ -120,7 +120,11 @@ export default function AddExpenseModal() {
 
         const expenseData = {
             type: selectedType,
-            amount: finalAmount,
+            amount: money(finalAmount + (isFuel && fuelType === 'Diesel' && includeDef ? computedDefAmount : 0)),
+            dieselAmount: isFuel && fuelType === 'Diesel' && includeDef ? finalAmount : undefined,
+            defAmount: isFuel && fuelType === 'Diesel' && includeDef ? computedDefAmount : undefined,
+            defPricePerGallon: isFuel && fuelType === 'Diesel' && includeDef ? parseNumber(defPricePerGallon, 3) : undefined,
+            defTotalGallons: isFuel && fuelType === 'Diesel' && includeDef ? parseNumber(defTotalGallons, 3) : undefined,
             description: isFuel
                 ? description.trim() || `${fuelType}${fuelLocation ? ' · ' + fuelLocation : ''}`
                 : description.trim(),
@@ -148,34 +152,8 @@ export default function AddExpenseModal() {
         // ── Create mode ─────────────────────────────────────────────────────
         if (isForTrip && tripId) {
             addExpenseToTrip(tripId, expenseData);
-            // Also save DEF as a separate expense on the same trip
-            if (isFuel && fuelType === 'Diesel' && includeDef && computedDefAmount > 0) {
-                addExpenseToTrip(tripId, {
-                    type: 'fuel',
-                    amount: computedDefAmount,
-                    description: `DEF${fuelLocation ? ' · ' + fuelLocation : ''}`,
-                    date: expenseDate.toISOString(),
-                    fuelLocation: fuelLocation.trim() || undefined,
-                    fuelType: 'DEF',
-                    pricePerGallon: parseNumber(defPricePerGallon, 3) || undefined,
-                    totalGallons: parseNumber(defTotalGallons, 3) || undefined,
-                });
-            }
         } else {
             addFlexibleExpense(expenseData);
-            // Also save DEF as a separate expense
-            if (isFuel && fuelType === 'Diesel' && includeDef && computedDefAmount > 0) {
-                addFlexibleExpense({
-                    type: 'fuel',
-                    amount: computedDefAmount,
-                    description: `DEF${fuelLocation ? ' · ' + fuelLocation : ''}`,
-                    date: expenseDate.toISOString(),
-                    fuelLocation: fuelLocation.trim() || undefined,
-                    fuelType: 'DEF',
-                    pricePerGallon: parseNumber(defPricePerGallon, 3) || undefined,
-                    totalGallons: parseNumber(defTotalGallons, 3) || undefined,
-                });
-            }
         }
 
         void finishSave();
@@ -316,16 +294,18 @@ export default function AddExpenseModal() {
                         </> : null}
 
                         {/* ── DEF alongside Diesel ──────────────────── */}
-                        {fuelType === 'Diesel' && fuelMethod === 'gallons' && !isEdit && (
+                        {fuelType === 'Diesel' && (
                             <>
                                 <TouchableOpacity
+                                    accessibilityRole="checkbox"
+                                    accessibilityState={{ checked: includeDef }}
                                     style={[s.defToggle, { borderColor: includeDef ? '#2563EB' : C.border, backgroundColor: includeDef ? '#EFF6FF' : C.inputBg }]}
                                     onPress={() => setIncludeDef((v) => !v)}
                                     activeOpacity={0.8}
                                 >
                                     <Ionicons name={includeDef ? 'checkmark-circle' : 'add-circle-outline'} size={18} color={includeDef ? '#2563EB' : C.faint} />
                                     <AppText style={[s.defToggleText, { color: includeDef ? '#2563EB' : C.muted }]}>
-                                        Also add DEF fill
+                                        DEF included on this receipt
                                     </AppText>
                                 </TouchableOpacity>
 
@@ -372,10 +352,18 @@ export default function AddExpenseModal() {
                     </>
                 )}
 
+                {isFuel && fuelType === 'Diesel' && includeDef && (
+                    <AppView style={[s.totalPreview, { backgroundColor: C.orangeFaint, borderColor: C.border }]}>
+                        <AppText style={[s.totalPreviewText, { color: C.text }]}>
+                            Receipt Total: ${money((fuelMethod === 'gallons' ? computedFuelAmount : parseNumber(amount) || 0) + computedDefAmount).toFixed(2)}
+                        </AppText>
+                    </AppView>
+                )}
+
                 {/* ── Non-fuel fields ───────────────────────────────── */}
                 {(!isFuel || fuelMethod === 'amount') && (
                     <>
-                        <AppText style={[s.label, { color: C.muted }]}>Amount</AppText>
+                        <AppText style={[s.label, { color: C.muted }]}>{isFuel && fuelType === 'Diesel' && includeDef ? 'Diesel Amount' : 'Amount'}</AppText>
                         <AppView style={[s.amountCard, { backgroundColor: C.orangeFaint, borderColor: C.inputBorder }]}>
                             <AppText style={[s.dollarSign, { color: C.muted }]}>$</AppText>
                             <TextInput

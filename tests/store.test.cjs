@@ -51,6 +51,19 @@ test('week boundaries use driver start day at local midnight', () => {
     assert.equal(computeWorkWeekStart('M', new Date(2026, 2, 8, 18)).getDate(), 2);
     assert.equal(computeWorkWeekStart('Sun', new Date(2026, 2, 8, 18)).getHours(), 0);
 });
+test('selected saved week includes only its trips and expenses', () => {
+    const id = store.getState().addTrip({ ...trip(1500), date: '2025-01-08T12:00:00' });
+    store.getState().addExpenseToTrip(id, expense(100));
+    store.getState().addFlexibleExpense(expense(50, '2025-01-09T12:00:00'));
+    store.getState().addTrip({ ...trip(9000), date: '2025-01-13T00:00:00' });
+    store.getState().addFlexibleExpense(expense(999, '2025-01-05T23:59:00'));
+    const result = store.getState().getWeeklyBreakdown(new Date(2025, 0, 8));
+    assert.equal(result.grossIncome, 1500);
+    assert.equal(result.totalDeductions, 150);
+    assert.equal(result.netIncome, 1350);
+    assert.equal(result.weeklyTripCount, 1);
+    assert.equal(result.days, 7);
+});
 test('cloud failure retains queued operation and retries successfully', async () => {
     globalThis.__cloud.syncTripUp = async () => { throw new Error('offline'); };
     store.getState().setUserId('test-user');

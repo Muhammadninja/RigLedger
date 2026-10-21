@@ -162,7 +162,7 @@ interface ExpenseStore {
     getDaysUntilReset: () => number;
 
     // ── Derived data ──────────────────────────────────────────────────────────
-    getWeeklyBreakdown: () => WeeklyBreakdown;
+    getWeeklyBreakdown: (forDate?: Date) => WeeklyBreakdown;
     getYearlyNet: () => number;
     /** Analyse a precise set of trips by ID — never bleeds in unselected trips or dashboard expenses. */
     getAnalysisForTrips: (tripIds: string[]) => DetailedPeriodAnalysis;
@@ -185,10 +185,6 @@ export function computeWorkWeekStart(workPeriodStart: DayOfWeek, forDate?: Date)
     weekStart.setDate(ref.getDate() - diff);
     weekStart.setHours(0, 0, 0, 0);
     return weekStart;
-}
-
-function getWorkWeekStart(workPeriodStart: DayOfWeek): Date {
-    return computeWorkWeekStart(workPeriodStart);
 }
 
 /**
@@ -658,10 +654,10 @@ export const useExpenseStore = create<ExpenseStore>()(
                 };
             },
 
-            getWeeklyBreakdown: () => {
+            getWeeklyBreakdown: (forDate?: Date) => {
                 const { trips, profile, fixedExpenses, flexibleExpenses } = get();
                 const workStart = profile?.workPeriodStart ?? 'M';
-                const weekStart = getWorkWeekStart(workStart);
+                const weekStart = computeWorkWeekStart(workStart, forDate);
                 const weekEnd = new Date(weekStart);
                 weekEnd.setDate(weekStart.getDate() + 7);
 

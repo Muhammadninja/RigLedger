@@ -57,7 +57,8 @@ Use a fresh browser profile to avoid changing existing local records.
 Copy `.env.example` to `.env` and supply only a public URL and anon/publishable
 key for a **separate test project**. Never put service_role, secret keys or a
 database password in Expo variables. See [security notes](docs/SECURITY.md)
-before applying any SQL. No migration has been applied to the working project.
+before applying any SQL. The configured project's initial ledger schema was
+applied on 2026-10-20; see [repair details](docs/SUPABASE_REPAIR.md).
 
 ## Limits and assumptions
 

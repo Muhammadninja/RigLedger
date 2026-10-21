@@ -57,6 +57,9 @@ function ExpenseRow({
             </AppView>
             <AppView style={xStyles.expInfo}>
                 <AppText style={[xStyles.expType, { color: C.text }]}>{meta.label}</AppText>
+                {expense.defAmount != null && expense.dieselAmount != null && (
+                    <AppText style={[xStyles.expDesc, { color: C.muted }]}>Diesel: {fmt(expense.dieselAmount)} · DEF: {fmt(expense.defAmount)}</AppText>
+                )}
                 {expense.description ? (
                     <AppText style={[xStyles.expDesc, { color: C.muted }]} numberOfLines={1}>
                         {expense.description}

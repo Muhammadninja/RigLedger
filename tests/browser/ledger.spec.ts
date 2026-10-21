@@ -53,26 +53,29 @@ test('standalone expense validation, CRUD, cents, reload, and narrow layout', as
     await page.screenshot({ path: `test-results/${test.info().project.name}-empty-dashboard.png` });
 });
 
-test('fuel plus DEF validate together, round totals, and edit independently', async ({ page }) => {
+test('diesel and DEF share one receipt, retain breakdown, and edit together', async ({ page }) => {
     await openExpense(page);
     await page.getByText('Fuel', { exact: true }).click();
     await page.getByRole('button', { name: 'Calculate by gallons' }).click();
     await page.getByLabel('Fuel price per gallon', { exact: true }).fill('3.999');
     await page.getByLabel('Fuel gallons', { exact: true }).fill('12.345');
-    await page.getByText('Also add DEF fill', { exact: true }).click();
+    await page.getByText('DEF included on this receipt', { exact: true }).click();
     await page.getByText('Add Expense', { exact: true }).last().click();
     await expect(page.getByText('Enter valid positive DEF price and gallons.')).toBeVisible();
     expect((await state(page)).flexibleExpenses).toHaveLength(0);
     await page.getByLabel('DEF price per gallon', { exact: true }).fill('2.99');
     await page.getByLabel('DEF gallons', { exact: true }).fill('5');
     await page.getByText('Add Expense', { exact: true }).last().click();
-    await expect.poll(async () => (await state(page)).flexibleExpenses.length).toBe(2);
-    expect((await state(page)).flexibleExpenses.map((e: { amount: number }) => e.amount)).toEqual([49.37, 14.95]);
-    await page.getByLabel('Edit DEF', { exact: true }).click();
+    await expect.poll(async () => (await state(page)).flexibleExpenses.length).toBe(1);
+    expect((await state(page)).flexibleExpenses[0]).toMatchObject({ amount: 64.32, dieselAmount: 49.37, defAmount: 14.95 });
+    await expect(page.getByText('Diesel: $49.37', { exact: true })).toBeVisible();
+    await expect(page.getByText('DEF: $14.95', { exact: true })).toBeVisible();
+    await page.reload();
+    await page.getByLabel('Edit Diesel', { exact: true }).click();
     await expect(page.getByText('DEF Total:', { exact: false })).toBeVisible();
-    await page.getByLabel('Fuel gallons', { exact: true }).fill('10');
+    await page.getByLabel('DEF gallons', { exact: true }).fill('10');
     await page.getByText('Save Changes', { exact: true }).click();
-    await expect.poll(async () => (await state(page)).flexibleExpenses[1].amount).toBe(29.9);
+    await expect.poll(async () => (await state(page)).flexibleExpenses[0].amount).toBe(79.27);
 });
 
 test('trip CRUD, offline manual cities, date filters, trip expense CRUD, and persistence', async ({ page }) => {
@@ -165,6 +168,24 @@ test('trip report opens escaped, itemized HTML and invokes its print dialog', as
     await report.screenshot({ path: `test-results/${test.info().project.name}-report.png`, fullPage: true });
 });
 
+test('saved week selection updates dashboard totals and returns to current week', async ({ page }) => {
+    await page.evaluate(() => {
+        const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
+        data.state.trips = [{ id: 'saved-trip', name: 'Saved trip', date: '2026-01-07T12:00:00', grossPay: 1500, totalMiles: 100, expenses: [{ id: 'fuel', type: 'fuel', amount: 100 }] }];
+        data.state.flexibleExpenses = [{ id: 'parking', type: 'other', amount: 50, date: '2026-01-08T12:00:00', description: 'Parking' }];
+        localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Select week', exact: true }).click();
+    await page.getByRole('button', { name: 'Week 2 · Jan 5 – Jan 11, 2026', exact: true }).click();
+    await expect(page.getByText('$1,500.00', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('$1,350.00', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('from 1 trip in selected week', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Select week', exact: true }).click();
+    await page.getByRole('button', { name: /^Current Week · Week/ }).click();
+    await expect(page.getByText('No trips logged this week', { exact: true })).toBeVisible();
+});
+
 test('storage quota failure shows an error instead of success', async ({ page }) => {
     await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('test quota'); }; });
     await openExpense(page);
@@ -183,7 +204,7 @@ test('profile and dark theme stay usable and show local-mode status', async ({ p
         data.state.appSettings.theme = 'dark'; localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
     });
     await page.goto('/');
-    await expect(page.getByText('Weekly Expenses')).toBeVisible();
+    await expect(page.getByText('Weekly Gross')).toBeVisible();
     await page.screenshot({ path: `test-results/${test.info().project.name}-dark-dashboard.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

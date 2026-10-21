@@ -21,6 +21,7 @@ import { colors } from '@/constants/theme';
 import { useAppTheme } from '@/hooks';
 import { useExpenseStore } from '@/store';
 import type { DetailedPeriodAnalysis, FixedDeductionItems, WeeklyBreakdown } from '@/store/expenseStore';
+import { computeWorkWeekStart } from '@/store/expenseStore';
 import type { FlexibleExpense, Trip } from '@/types';
 import { fmt, fmtDec } from '@/utils/format';
 
@@ -33,6 +34,7 @@ function HeroCard({
     mode,
     selectedCount,
     daysUntilReset,
+    historical = false,
     C,
 }: {
     bd: WeeklyBreakdown | DetailedPeriodAnalysis;
@@ -41,24 +43,24 @@ function HeroCard({
     mode: 'week' | 'trips';
     selectedCount: number;
     daysUntilReset?: number;
+    historical?: boolean;
     C: any;
 }) {
     const gross = 'grossIncome' in bd ? bd.grossIncome : bd.grossTotal;
     const net = 'netIncome' in bd ? bd.netIncome : bd.netTakeHome;
-    const deductions = bd.totalDeductions;
     const tripCount = 'weeklyTripCount' in bd ? bd.weeklyTripCount : bd.tripCount;
     const label = mode === 'trips'
         ? `from ${selectedCount} selected trip${selectedCount !== 1 ? 's' : ''}`
         : tripCount > 0
-            ? `from ${tripCount} trip${tripCount !== 1 ? 's' : ''} this week`
-            : 'No trips logged this week';
+            ? `from ${tripCount} trip${tripCount !== 1 ? 's' : ''} ${historical ? 'in selected week' : 'this week'}`
+            : historical ? 'No trips logged in selected week' : 'No trips logged this week';
     return (
         <AppView style={[s.heroCard, { backgroundColor: C.card, borderColor: C.border }]}>
             <AppView style={s.heroTop}>
                 <AppView style={[s.heroBadge, { backgroundColor: C.orangeFaint }]}>
                     <Ionicons name="wallet-outline" size={14} color={C.orange} />
                     <AppText style={[s.heroBadgeText, { color: C.orange }]}>
-                        {mode === 'trips' ? 'Selected Trip Expenses' : 'Weekly Expenses'}
+                        {mode === 'trips' ? 'Selected Trip Gross' : 'Weekly Gross'}
                     </AppText>
                 </AppView>
                 <AppView style={s.heroMeta}>
@@ -66,7 +68,7 @@ function HeroCard({
                     {driverType && <AppText style={[s.heroDriver, { color: C.muted }]}>{driverType}</AppText>}
                 </AppView>
             </AppView>
-            <AppText style={[s.heroAmount, { color: C.text }]}>{fmt(deductions)}</AppText>
+            <AppText style={[s.heroAmount, { color: C.text }]}>{fmt(gross)}</AppText>
             <AppText style={[s.heroTripNote, { color: C.muted }]}>{label}</AppText>
             {mode === 'week' && daysUntilReset !== undefined && (
                 <AppView style={[s.resetPill, { backgroundColor: C.inputBg }]}>
@@ -377,8 +379,14 @@ function ExpenseRow({
             </AppView>
             <AppView style={s.expenseInfo}>
                 <AppText style={[s.expenseType, { color: C.text }]}>
-                    {item.type === 'fuel' && item.fuelType ? item.fuelType : EXPENSE_TYPE_META[item.type].label}
+                    {item.defAmount != null ? 'Diesel + DEF' : item.type === 'fuel' && item.fuelType ? item.fuelType : EXPENSE_TYPE_META[item.type].label}
                 </AppText>
+                {item.defAmount != null && item.dieselAmount != null && (
+                    <AppView>
+                        <AppText style={[s.expenseDesc, { color: C.muted }]}>Diesel: {fmt(item.dieselAmount)}</AppText>
+                        <AppText style={[s.expenseDesc, { color: C.muted }]}>DEF: {fmt(item.defAmount)}</AppText>
+                    </AppView>
+                )}
                 {item.type === 'fuel' && item.totalGallons && item.pricePerGallon ? (
                     <AppText style={[s.expenseDesc, { color: C.muted }]}>
                         {item.totalGallons} gal · ${item.pricePerGallon.toFixed(3)}/gal
@@ -427,7 +435,7 @@ export default function DashboardScreen() {
     const { C } = useAppTheme();
     const {
         profile, flexibleExpenses, trips,
-        removeFlexibleExpense, getWeeklyBreakdown, getYearlyNet, syncError, syncQueue, processSyncQueue,
+        removeFlexibleExpense, getWeeklyBreakdown, syncError, syncQueue, processSyncQueue,
         getAnalysisForTrips, checkWeekRollover, getDaysUntilReset,
     } = useExpenseStore();
 
@@ -441,6 +449,25 @@ export default function DashboardScreen() {
     // ── View mode toggle ──────────────────────────────────────────────────────
     const [mode, setMode] = useState<'week' | 'trips'>('week');
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+    const [selectedWeek, setSelectedWeek] = useState<number | null>(null);
+    const [weeksOpen, setWeeksOpen] = useState(false);
+    const workStart = profile?.workPeriodStart ?? 'M';
+    const currentWeek = computeWorkWeekStart(workStart).getTime();
+    const weekStarts = Array.from(new Set([currentWeek, ...[...trips, ...flexibleExpenses]
+        .filter(item => Number.isFinite(new Date(item.date).getTime()))
+        .map(item => computeWorkWeekStart(workStart, new Date(item.date)).getTime())]))
+        .sort((a, b) => b - a);
+    const activeWeek = selectedWeek !== null && weekStarts.includes(selectedWeek) ? selectedWeek : currentWeek;
+    const historical = activeWeek !== currentWeek;
+    const weekLabel = (epoch: number) => {
+        const start = new Date(epoch);
+        const end = new Date(start); end.setDate(end.getDate() + 6);
+        const year = end.getFullYear();
+        const firstWeek = computeWorkWeekStart(workStart, new Date(year, 0, 1));
+        const number = Math.round((epoch - firstWeek.getTime()) / 604800000) + 1;
+        const date = (value: Date) => value.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        return `${epoch === currentWeek ? 'Current Week · ' : ''}Week ${number} · ${date(start)} – ${date(end)}, ${year}`;
+    };
 
     const toggleTrip = (id: string) => {
         setSelectedIds((prev) => {
@@ -451,8 +478,7 @@ export default function DashboardScreen() {
     };
 
     // ── Data for current view ─────────────────────────────────────────────────
-    const weekBd = getWeeklyBreakdown();
-    const yearlyNet = getYearlyNet();
+    const weekBd = getWeeklyBreakdown(new Date(activeWeek));
 
     // For "Selected Trips" mode: analyse exactly the ticked trips (no date-range bleed)
     const selectedTrips = trips.filter((t) => selectedIds.has(t.id));
@@ -546,11 +572,30 @@ export default function DashboardScreen() {
                                 color={mode === m ? '#FFF' : C.muted}
                             />
                             <AppText style={[s.modeBtnText, { color: mode === m ? '#FFF' : C.muted }]}>
-                                {m === 'week' ? 'Current Week' : 'Selected Trips'}
+                                {m === 'week' ? 'Weekly Overview' : 'Selected Trips'}
                             </AppText>
                         </TouchableOpacity>
                     ))}
                 </AppView>
+
+                {mode === 'week' && (
+                    <AppView style={{ marginBottom: 16 }}>
+                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Select week" accessibilityState={{ expanded: weeksOpen }}
+                            onPress={() => setWeeksOpen(!weeksOpen)}
+                            style={{ padding: 16, borderRadius: 14, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                            <Ionicons name="calendar-outline" size={18} color={C.orange} />
+                            <AppText style={{ color: C.text, flex: 1 }}>{weekLabel(activeWeek)}</AppText>
+                            <Ionicons name={weeksOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.muted} />
+                        </TouchableOpacity>
+                        {weeksOpen && <ScrollView style={{ maxHeight: 280, backgroundColor: C.card, borderRadius: 14 }} nestedScrollEnabled>
+                            {weekStarts.map(epoch => <TouchableOpacity key={epoch} accessibilityRole="button" accessibilityState={{ selected: epoch === activeWeek }}
+                                onPress={() => { setSelectedWeek(epoch === currentWeek ? null : epoch); setWeeksOpen(false); }}
+                                style={{ padding: 16, minHeight: 48 }}>
+                                <AppText style={{ color: epoch === activeWeek ? C.orange : C.text }}>{weekLabel(epoch)}</AppText>
+                            </TouchableOpacity>)}
+                        </ScrollView>}
+                    </AppView>
+                )}
 
                 {/* ── Trip selector (shown in trips mode) ─────────────────── */}
                 {mode === 'trips' && (
@@ -572,7 +617,8 @@ export default function DashboardScreen() {
                             driverType={profile?.driverType}
                             mode={mode}
                             selectedCount={selectedIds.size}
-                            daysUntilReset={mode === 'week' ? getDaysUntilReset() : undefined}
+                            historical={historical}
+                            daysUntilReset={mode === 'week' && !historical ? getDaysUntilReset() : undefined}
                         />
 
                         </AppView><AppView style={wide ? { flex: 1 } : undefined}><BreakdownCard
@@ -589,7 +635,7 @@ export default function DashboardScreen() {
                     </AppView>
                 )}
 
-                {/* ── Pay/Mile + Yearly Net (week mode only) ──────────────────── */}
+                {/* ── Pay/Mile (week mode only) ──────────────────────────────── */}
                 {mode === 'week' && (
                     <AppView style={s.statsRow}>
                         <StatCard
@@ -598,15 +644,6 @@ export default function DashboardScreen() {
                             value={payPerMile !== null ? `$${payPerMile.toFixed(2)}` : '—'}
                             icon="speedometer-outline"
                             accent={colors.infoDark}
-                            bgColor={C.card}
-                        />
-                        <StatCard
-                            C={C}
-                            label="Yearly Net"
-                            value={fmt(yearlyNet)}
-                            sub={String(new Date().getFullYear())}
-                            icon="trending-up-outline"
-                            accent={yearlyNet >= 0 ? colors.infoDark : colors.danger}
                             bgColor={C.card}
                         />
                     </AppView>

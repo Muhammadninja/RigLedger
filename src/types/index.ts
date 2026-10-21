@@ -89,6 +89,10 @@ export interface FlexibleExpense {
     // ── Fuel-specific fields (only when type === 'fuel') ──
     fuelLocation?: string;
     fuelType?: 'Diesel' | 'DEF' | 'Gas';
+    dieselAmount?: number;
+    defAmount?: number;
+    defPricePerGallon?: number;
+    defTotalGallons?: number;
     pricePerGallon?: number;
     totalGallons?: number;
 }
