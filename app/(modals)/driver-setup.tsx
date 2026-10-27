@@ -1,3 +1,5 @@
+import { CalendarDateField } from '@/components/ui/CalendarDateField';
+import { localDate, parseDate } from '@/utils/validation';
 import { useSaveNotice } from '@/components/ui/SaveNotice';
 import { flushLocalWrites, useStorageHealth } from '@/services/localStorage';
 import { parseNumber } from '@/utils/validation';
@@ -72,6 +74,7 @@ function Field({
                 {prefix && !suffix && <AppText style={[s.inputPrefix, { color: C.muted }]}>{prefix}</AppText>}
                 <TextInput
                     style={[s.textInput, { color: C.text }, prefix && !suffix ? s.withPrefix : null, suffix ? s.withSuffix : null]}
+                    accessibilityLabel={label}
                     value={value}
                     onChangeText={onChangeText}
                     keyboardType={keyboardType}
@@ -119,6 +122,7 @@ export default function DriverSetupModal() {
     const [driverType, setDriverType] = useState<DriverType>(profile?.driverType ?? 'Company driver');
     const [compensationType, setCompType] = useState<CompensationType>(profile?.compensationType ?? 'perMile');
     const [perMileAmount, setPerMileAmount] = useState(profile?.perMileAmount?.toString() ?? '');
+    const [effectiveFrom, setEffectiveFrom] = useState(localDate());
     const [percentageFromGross, setPct] = useState(profile?.percentageFromGross?.toString() ?? '');
     const [companyName, setCompanyName] = useState(profile?.companyName ?? '');
     const [workPeriodStart, setWorkPeriodStart] = useState<DayOfWeek>(profile?.workPeriodStart ?? 'M');
@@ -147,7 +151,7 @@ export default function DriverSetupModal() {
     const [truckFixed, setTruckFixed] = useState(fixedExpenses.truckLease.fixedPaymentPerWeek.toString());
     const [truckPerMile, setTruckPerMile] = useState(fixedExpenses.truckLease.perMilePayment.toString());
 
-    const isCompany = driverType === 'Company driver';
+    const usesCompensation = driverType !== 'Owner operator';
 
     function handleReset() {
         Alert.alert(
@@ -208,6 +212,7 @@ export default function DriverSetupModal() {
     }
 
     async function handleSave() {
+        if (!parseDate(effectiveFrom)) { Alert.alert('Invalid date', 'Enter a valid fixed-rate effective date.'); return; }
         const values = [grossWeeklyIncome, perMileAmount, percentageFromGross, dispatchFee, cargoInsurance, adminFee, ifta, def, eld, trailerAmount, truckFixed, truckPerMile];
         if (values.some(value => value.trim() && !Number.isFinite(parseNumber(value, 3)))) {
             notify('Invalid value', 'Enter nonnegative numbers; use a dot for decimals.'); return;
@@ -224,6 +229,7 @@ export default function DriverSetupModal() {
         }
 
         const newProfile: DriverProfile = {
+            ...profile,
             driverType,
             companyName: companyName.trim(),
             workPeriodStart,
@@ -258,7 +264,7 @@ export default function DriverSetupModal() {
         };
 
         newProfile.taxEstimateRate = profile?.taxEstimateRate;
-        try { setProfile(newProfile); setFixedExpenses(newFixed); }
+        try { setProfile(newProfile); setFixedExpenses(newFixed, effectiveFrom); }
         catch (error) { Alert.alert('Unable to save', error instanceof Error ? error.message : 'Please try again.'); return; }
         await flushLocalWrites();
         if (!useStorageHealth.getState().error) useSaveNotice.getState().show('Driver setup saved');
@@ -317,7 +323,7 @@ export default function DriverSetupModal() {
                         </AppView>
                     </AppView>
 
-                    {isCompany && (
+                    {usesCompensation && (
                         <>
                             <Divider C={C} />
                             <Segments C={C} label="Compensation Type" options={['perMile', 'percentageFromGross'] as const} value={compensationType} onChange={setCompType} />
@@ -376,6 +382,9 @@ export default function DriverSetupModal() {
                     </>
                 )}
 
+                <AppText style={{ marginVertical: 16 }}>Fixed rates use the effective date below. Backdating is an explicit recalculation of past fixed costs; no historical rate is inferred. Existing trip compensation snapshots are retained. Fixed costs are estimates; fuel and DEF use actual receipts. Undated legacy fixed settings are excluded from historical totals. Changing the date can change past estimates. Review your exported backup first.</AppText>
+                <AppText>Fixed rates effective from (backdating recalculates history)</AppText>
+                <CalendarDateField label="Fixed rates effective date" value={effectiveFrom} onChange={setEffectiveFrom} />
                 {/* ── Save ────────────────────────────────────────────── */}
                 <TouchableOpacity
                     style={[s.saveBtn, { backgroundColor: C.orange, shadowColor: C.orange }]}

@@ -154,6 +154,7 @@ export async function syncTripUp(userId: string, trip: Trip, write: CloudWrite) 
         work_week_start: trip.workWeekStart ?? null,
         notes: trip.notes ?? null,
         gross_pay: trip.grossPay ?? null,
+        financial_data: { grossPayMeaning: trip.grossPayMeaning, payableMiles: trip.payableMiles, compensationSnapshot: trip.compensationSnapshot, calendarDate: trip.calendarDate },
         distance_tracking_method: trip.distanceTrackingMethod,
         total_miles: trip.totalMiles,
         odometer_start: trip.odometerStart ?? null,
@@ -173,6 +174,7 @@ export async function fetchTrips(userId: string): Promise<Trip[]> {
 
 function mapTrip(row: Record<string, any>): Trip {
     return ({
+        ...row.financial_data,
         id: row.id,
         name: row.name,
         pickup: row.pickup ?? undefined,

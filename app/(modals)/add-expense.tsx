@@ -1,3 +1,5 @@
+import { CalendarDateField } from '@/components/ui/CalendarDateField';
+import { ReceiptControls } from '@/components/ui/ReceiptControls';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { useSaveNotice } from '@/components/ui/SaveNotice';
 import { flushLocalWrites, useStorageHealth } from '@/services/localStorage';
@@ -21,7 +23,7 @@ import {
 
 import { useAppTheme } from '@/hooks';
 import { useExpenseStore } from '@/store';
-import type { FlexibleExpenseType } from '@/types';
+import type { FlexibleExpense, FlexibleExpenseType } from '@/types';
 
 type FuelType = 'Diesel' | 'DEF' | 'Gas';
 const FUEL_TYPES: FuelType[] = ['Diesel', 'DEF', 'Gas'];
@@ -41,6 +43,8 @@ export default function AddExpenseModal() {
     async function finishSave() {
         await flushLocalWrites();
         if (!useStorageHealth.getState().error) useSaveNotice.getState().show('Expense saved');
+        // Keep the disabled modal over underlying actions through a double tap.
+        await new Promise(resolve => setTimeout(resolve, 400));
         router.back();
     }
     const [error, setError] = useState('');
@@ -53,7 +57,12 @@ export default function AddExpenseModal() {
 
     const assignedWeek = existing?.workWeekStart ?? trips.find(trip => trip.id === tripId)?.workWeekStart ?? (weekStart && parseDate(weekStart) ? weekStart : undefined);
 
-    const [date, setDate] = useState(existing ? localDate(new Date(existing.date)) : localDate());
+    const [replacesFixedCost, setReplacesFixedCost] = useState<FlexibleExpense['replacesFixedCost']>(existing?.replacesFixedCost);
+    const [moreCategories, setMoreCategories] = useState(false);
+    const [showCostMatch, setShowCostMatch] = useState(Boolean(existing?.replacesFixedCost));
+    const [advancedFuel, setAdvancedFuel] = useState(Boolean(existing?.fuelLocation || existing?.defAmount || existing?.totalGallons));
+    const [responsibility, setResponsibility] = useState<'business' | 'driver'>(existing?.responsibility ?? 'business');
+    const [date, setDate] = useState(existing ? existing.calendarDate ?? localDate(new Date(existing.date)) : localDate());
     const [selectedType, setSelectedType] = useState<FlexibleExpenseType>(existing?.type ?? 'other');
     const [amount, setAmount] = useState(
         existing ? String(existing.dieselAmount ?? existing.amount) : ''
@@ -122,6 +131,7 @@ export default function AddExpenseModal() {
 
         const expenseData = {
             type: selectedType,
+            calendarDate: date, responsibility, replacesFixedCost,
             amount: money(finalAmount + (isFuel && fuelType === 'Diesel' && includeDef ? computedDefAmount : 0)),
             dieselAmount: isFuel && fuelType === 'Diesel' && includeDef ? finalAmount : undefined,
             defAmount: isFuel && fuelType === 'Diesel' && includeDef ? computedDefAmount : undefined,
@@ -193,10 +203,29 @@ export default function AddExpenseModal() {
                     </AppView>
                 </AppView>
 
+                {/* ── Non-fuel fields ───────────────────────────────── */}
+                {(!isFuel || fuelMethod === 'amount') && (
+                    <>
+                        <AppText style={[s.label, { color: C.muted }]}>{isFuel && fuelType === 'Diesel' && includeDef ? 'Diesel Amount' : 'Amount'}</AppText>
+                        <AppView style={[s.amountCard, { backgroundColor: C.orangeFaint, borderColor: C.inputBorder }]}>
+                            <AppText style={[s.dollarSign, { color: C.muted }]}>$</AppText>
+                            <TextInput
+                                style={[s.amountInput, { color: C.text }]}
+                                accessibilityLabel="Expense amount" value={amount}
+                                onChangeText={value => { setAmount(value); setError(''); }}
+                                keyboardType="decimal-pad"
+                                placeholder="0.00"
+                                placeholderTextColor={C.placeholder}
+                                autoFocus
+                            />
+                        </AppView>
+
+                    </>
+                )}
                 {/* Expense Type */}
                 <AppText style={[s.label, { color: C.muted }]}>Expense Type</AppText>
                 <AppView style={s.typeRow}>
-                    {EXPENSE_TYPES_LIST.map(({ type, label, icon, color }) => {
+                    {EXPENSE_TYPES_LIST.filter(meta => moreCategories || ['fuel', 'toll', 'other', selectedType].includes(meta.type)).map(({ type, label, icon, color }) => {
                         const active = selectedType === type;
                         return (
                             <TouchableOpacity
@@ -226,7 +255,9 @@ export default function AddExpenseModal() {
                 </AppView>
 
                 {/* ── Fuel fields ───────────────────────────────────── */}
-                {isFuel && (
+                <TouchableOpacity style={{ paddingVertical: 12 }} onPress={() => setMoreCategories(v => !v)}><AppText style={{ color: C.orange }}>{moreCategories ? 'Fewer categories' : 'More expense categories'}</AppText></TouchableOpacity>
+                {isFuel && <TouchableOpacity onPress={() => setAdvancedFuel(v => !v)} style={{ paddingVertical: 16 }}><AppText style={{ color: C.orange }}>{advancedFuel ? 'Hide' : 'Show'} fuel details / gallons / DEF</AppText></TouchableOpacity>}
+                {isFuel && advancedFuel && (
                     <>
                         <AppText style={[s.label, { color: C.muted }]}>Location</AppText>
                         <TextInput
@@ -256,7 +287,7 @@ export default function AddExpenseModal() {
 
                         <AppView style={s.fuelMethodRow}>
                             {(['amount', 'gallons'] as const).map(method => <TouchableOpacity key={method} accessibilityRole="button"
-                                onPress={() => { setFuelMethod(method); setIncludeDef(false); }} style={[s.methodChip, { backgroundColor: fuelMethod === method ? C.orangeFaint : C.inputBg, borderColor: fuelMethod === method ? C.orange : C.border }]}>
+                                onPress={() => { if (method === 'amount' && !amount.trim() && fuelMethod === 'gallons' && computedFuelAmount > 0) setAmount(String(computedFuelAmount)); setFuelMethod(method); }} style={[s.methodChip, { backgroundColor: fuelMethod === method ? C.orangeFaint : C.inputBg, borderColor: fuelMethod === method ? C.orange : C.border }]}>
                                 <AppText style={{ color: fuelMethod === method ? C.orange : C.muted }}>{method === 'amount' ? 'Enter total' : 'Calculate by gallons'}</AppText>
                             </TouchableOpacity>)}
                         </AppView>
@@ -310,7 +341,7 @@ export default function AddExpenseModal() {
                                 >
                                     <Ionicons name={includeDef ? 'checkmark-circle' : 'add-circle-outline'} size={18} color={includeDef ? '#2563EB' : C.faint} />
                                     <AppText style={[s.defToggleText, { color: includeDef ? '#2563EB' : C.muted }]}>
-                                        DEF included on this receipt
+                                        Add DEF to diesel amount (diesel input excludes DEF)
                                     </AppText>
                                 </TouchableOpacity>
 
@@ -367,23 +398,7 @@ export default function AddExpenseModal() {
 
                 {assignedWeek && <AppText style={{ color: C.orange, marginBottom: 12 }}>Assigned work week starts {assignedWeek}. Receipt date is kept separately.</AppText>}
 
-                {/* ── Non-fuel fields ───────────────────────────────── */}
-                {(!isFuel || fuelMethod === 'amount') && (
-                    <>
-                        <AppText style={[s.label, { color: C.muted }]}>{isFuel && fuelType === 'Diesel' && includeDef ? 'Diesel Amount' : 'Amount'}</AppText>
-                        <AppView style={[s.amountCard, { backgroundColor: C.orangeFaint, borderColor: C.inputBorder }]}>
-                            <AppText style={[s.dollarSign, { color: C.muted }]}>$</AppText>
-                            <TextInput
-                                style={[s.amountInput, { color: C.text }]}
-                                accessibilityLabel="Expense amount" value={amount}
-                                onChangeText={value => { setAmount(value); setError(''); }}
-                                keyboardType="decimal-pad"
-                                placeholder="0.00"
-                                placeholderTextColor={C.placeholder}
-                                autoFocus
-                            />
-                        </AppView>
-
+                {(!isFuel || fuelMethod === 'amount') && (<>
                         <AppText style={[s.label, { color: C.muted }]}>Note (optional)</AppText>
                         <TextInput
                             style={[
@@ -401,9 +416,17 @@ export default function AddExpenseModal() {
                     </>
                 )}
 
-                <AppText style={[s.label, { color: C.muted }]}>Date (YYYY-MM-DD)</AppText>
-                <TextInput accessibilityLabel="Expense date" style={[s.textInput, { color: C.text, borderColor: C.border }]} value={date} onChangeText={value => { setDate(value); setError(''); }} placeholder="YYYY-MM-DD" />
+                <TouchableOpacity style={{ paddingVertical: 16 }} onPress={() => setShowCostMatch(v => !v)}><AppText style={{ color: C.orange }}>Match an actual fixed payment</AppText></TouchableOpacity>
+                {showCostMatch && <AppView style={{ gap: 12 }}>
+                    <AppText style={{ color: C.muted }}>This actual payment replaces that estimate in its assigned work week. Lease and Insurance categories match truck lease and cargo insurance automatically.</AppText>
+                    {([undefined, 'dispatchFee', 'cargoInsurance', 'administrationFee', 'ifta', 'eld', 'truckLease', 'trailerRent'] as const).map(key => <TouchableOpacity key={key ?? 'none'} onPress={() => setReplacesFixedCost(key)}><AppText style={{ color: C.orange }}>{key ?? 'No explicit match'} {replacesFixedCost === key ? '✓' : ''}</AppText></TouchableOpacity>)}
+                </AppView>}
+                <AppText style={{ color: C.muted }}>Expense responsibility (categories are not automatic tax deductions)</AppText>
+                {(['business', 'driver'] as const).map(value => <TouchableOpacity key={value} onPress={() => setResponsibility(value)} style={{ padding: 12 }}><AppText style={{ color: responsibility === value ? C.orange : C.muted }}>{value === 'business' ? 'Business expense' : 'Driver expense / deduction'} {responsibility === value ? '✓' : ''}</AppText></TouchableOpacity>)}
+                <AppText style={[s.label, { color: C.muted }]}>Actual receipt date</AppText>
+                <CalendarDateField label="Expense date" value={date} onChange={value => { setDate(value); setError(''); }} />
                 {error ? <AppText accessibilityRole="alert" style={{ color: C.red }}>{error}</AppText> : null}
+                {existing && <ReceiptControls expense={existing} tripId={tripId} />}
                 {/* Actions */}
                 <PrimaryButton label={isEdit ? 'Save Changes' : 'Add Expense'} onPress={handleAdd} loading={submitting} />
 

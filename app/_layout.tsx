@@ -20,7 +20,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-url-polyfill/auto';
 
 import { PaywallModal } from '@/components/ui/PaywallModal';
-import { PAYMENTS_CONFIGURED } from '@/store/subscriptionStore';
+import { useSubscriptionStore, PAYMENTS_CONFIGURED } from '@/store/subscriptionStore';
 import { ProCelebrationModal } from '@/components/ui/ProCelebrationModal';
 import { useAuthStore } from '@/store/authStore';
 import { useExpenseStore } from '@/store/expenseStore';
@@ -55,6 +55,7 @@ export default function RootLayout() {
     // When session changes, load cloud data (loadFromCloud stores userId internally)
     useEffect(() => {
         if (!initialized || !hydrated) return;
+        void useSubscriptionStore.getState().refresh(session?.user?.id ?? null);
         if (session?.user?.id) {
             loadFromCloud(session.user.id).catch(() => { });
         } else {
@@ -65,7 +66,10 @@ export default function RootLayout() {
     useEffect(() => {
         if (!initialized || !hydrated || !session?.user?.id) return;
         const refresh = () => {
-            if (AppState.currentState !== 'background') void loadFromCloud(session.user.id).catch(() => {});
+            if (AppState.currentState !== 'background') {
+                void loadFromCloud(session.user.id).catch(() => {});
+                void useSubscriptionStore.getState().refresh(session.user.id);
+            }
         };
         const listener = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
         const timer = setInterval(refresh, 30000);

@@ -27,6 +27,8 @@ npx playwright install chromium
 npm run test:e2e
 npm run check:secrets
 npm run test:security
+# Local Supabase credentials required (see docs/BACKEND.md):
+npm run test:backend
 ```
 
 Browser tests serve the exported build on port 8094 and block external requests.
@@ -41,14 +43,14 @@ connect to an existing database.
 Use a fresh browser profile to avoid changing existing local records.
 
 1. Add an expense using only an amount; verify English labels, USD, date and
-   saved notice. Reload, edit, then delete it with confirmation.
+   local-save notice. Reload, edit, then delete it with confirmation.
 2. Enter blank, negative, nonnumeric amounts and an impossible date. Check errors
    and confirm no record is saved. Double-click Save: only one record is created.
 3. Try Fuel total entry and calculation by gallons, including optional DEF.
 4. Add a trip with manually typed US cities, gross pay and mileage. Add, edit and
    delete its expenses. Check history search, dates and selected-trip totals.
 5. Export a trip statement. On web select Save as PDF in the browser print dialog.
-   The statement explicitly excludes standalone expenses and fixed overhead.
+   The statement identifies standalone expenses and estimated fixed allocations.
 6. Review at 390px and 1440px widths, light and dark themes. Check Profile local
    status. Test offline without losing locally saved data.
 
@@ -60,22 +62,29 @@ database password in Expo variables. See [security notes](docs/SECURITY.md)
 before applying any SQL. The configured project's initial ledger schema was
 applied on 2026-10-20; see [repair details](docs/SUPABASE_REPAIR.md).
 
-## Limits and assumptions
+## Financial rules and backend
 
-- Monthly fixed overhead is approximated as monthly amount / 4.33 per week.
-  Selected-trip overhead is prorated by inclusive calendar days. Tax is an
-  estimate, not a tax filing calculation. These business rules need owner review.
-- Expenses survive week rollover. Signed-in accounts sync trips, standalone
-  expenses, driver setup and personal details to Supabase. Existing local-mode
-  records can be backed up from Profile without clearing their source.
-  Device storage keeps a bounded cache of confirmed cloud records and retains
-  pending edits. See [backend and recovery details](docs/BACKEND.md).
-- Weekly statements include trip expenses, standalone expenses and fixed costs.
-  An explicit work-week assignment preserves the actual trip/receipt date.
-- Receipt upload/view and production billing are not implemented. Payment UI
-  explicitly reports unavailable; history and exports are accessible locally.
-- Cloud Auth, password recovery completion, sync and native printing need a
-  separate Supabase/native environment for end-to-end verification.
+Income is explicitly classified as carrier revenue, driver earnings, or unresolved
+legacy data. Company/Lease pay uses separately entered payable miles or an
+explicit percentage of carrier revenue. New trips snapshot pay terms. Original
+legacy amounts are preserved; missing income is shown as incomplete.
+
+Fixed rates have effective dates. Monthly estimates allocate by actual calendar
+month; undated legacy rates are disclosed and excluded. Actual matched payments
+replace the corresponding weekly estimate. Fuel/DEF receipts count once.
+Company business expenses do not automatically reduce driver earnings. Tax
+reserves are user estimates. See the complete [financial contract](docs/BACKEND.md).
+
+Private receipt upload/view/delete, recovery completion, account JSON export,
+authenticated deletion and server-controlled entitlements are implemented for test
+configuration. They have **not** been verified against real Supabase HTTP or
+native devices. No payment provider is selected; billing returns unavailable,
+with a target price of $6.99/month. Reading/export remains accessible.
+
+Do not apply migrations to the working project. Follow the migration preflight,
+separate test setup, environment and backup instructions in
+[BACKEND.md](docs/BACKEND.md). `npm run test:backend` requires **local disposable
+Supabase**, refuses non-local URLs and never reads the working `.env`.
 
 See [verification results](docs/VERIFICATION.md) and [Codex Cloud setup](docs/CLOUD_SETUP.md).
 

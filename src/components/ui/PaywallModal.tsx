@@ -5,7 +5,6 @@ import { useSubscriptionStore } from '@/store/subscriptionStore';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useRef, useState } from 'react';
 import {
-    Alert,
     Animated,
     Dimensions,
     KeyboardAvoidingView,
@@ -49,7 +48,7 @@ const SOURCE_COPY: Record<
 
 
 const FEATURES = [
-    { icon: 'document-text-outline', label: 'Tax-ready PDF statements' },
+    { icon: 'document-text-outline', label: 'Itemized PDF statements' },
     { icon: 'download-outline', label: 'Full trip history export' },
     { icon: 'bar-chart-outline', label: 'Advanced earnings analytics' },
     { icon: 'shield-checkmark-outline', label: 'Trip sync requires configured Supabase' },
@@ -58,16 +57,11 @@ const FEATURES = [
 
 
 
-const VALID_PROMO_CODES: Record<string, string> = {
-    RIGPRO2026: 'Full Pro access — enjoy RigLedger Pro!',
-    TESTDRIVE:  'Test mode activated — all Pro features unlocked.',
-};
-
 const { height: SCREEN_H } = Dimensions.get('window');
 
 export function PaywallModal() {
     const { C, isDark } = useAppTheme();
-    const { paywallVisible, paywallSource, hidePaywall, setPremium } = useSubscriptionStore();
+    const { paywallVisible, paywallSource, hidePaywall } = useSubscriptionStore();
 
     const [promoOpen, setPromoOpen] = useState(false);
     const [promoCode, setPromoCode] = useState('');
@@ -101,13 +95,7 @@ export function PaywallModal() {
     }
 
     function handleApplyPromo() {
-        const msg = VALID_PROMO_CODES[promoCode.trim()];
-        if (msg) {
-            setPremium(true);
-            Alert.alert('🎉 Code accepted!', msg);
-        } else {
-            setPromoError('Invalid promo code. Try again.');
-        }
+        setPromoError('Promotional access requires server-verified billing, which is not configured.');
     }
 
     return (
@@ -175,7 +163,7 @@ export function PaywallModal() {
 
                         {/* Price */}
                         <AppView style={s.priceRow}>
-                            <AppText style={[s.price, { color: C.text }]}>Preview</AppText>
+                            <AppText style={[s.price, { color: C.text }]}>$6.99 / month</AppText>
                             <AppText style={[s.priceSub, { color: C.muted }]}></AppText>
                             <AppView style={[s.cancelBadge, { backgroundColor: C.greenBg }]}>
                                 <AppText style={[s.cancelText, { color: C.green }]}>Payments unavailable</AppText>

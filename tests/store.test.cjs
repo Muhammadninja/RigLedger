@@ -4,7 +4,7 @@ const { load } = require('./load.cjs');
 let store, computeWorkWeekStart, initial;
 const pause = () => new Promise(resolve => setImmediate(resolve));
 const expense = (amount, date = new Date().toISOString()) => ({ type: 'toll', amount, date, description: 'test toll' });
-const trip = (grossPay = 100) => ({ name: 'Test trip', date: new Date().toISOString(), grossPay, totalMiles: 100, distanceTrackingMethod: 'manual' });
+const trip = (grossPay = 100) => ({ name: 'Test trip', date: new Date().toISOString(), grossPay, grossPayMeaning: 'driverEarnings', totalMiles: 100, distanceTrackingMethod: 'manual' });
 before(async () => {
     globalThis.__storage = new Map();
     const loaded = await load('src/store/expenseStore.ts');
@@ -42,6 +42,8 @@ test('standalone expenses edit, delete, survive rollover, and filter by week', (
 });
 test('selected trips charge whole calendar days, include mileage costs, and exclude unrelated records', () => {
     store.getState().setFixedExpenses({ ...initial.fixedExpenses, administrationFee: 70, truckLease: { fixedPaymentPerWeek: 0, perMilePayment: .1 } });
+    const fixed = store.getState().fixedExpenses;
+    store.setState({ fixedExpenses: { ...fixed, rateHistory: [{ effectiveFrom: '2026-01-01', rates: fixed }] } });
     const id = store.getState().addTrip({ ...trip(100), date: new Date(2026, 2, 8, 15).toISOString() });
     store.getState().addTrip(trip(9999)); store.getState().addFlexibleExpense(expense(500));
     const analysis = store.getState().getAnalysisForTrips([id]);

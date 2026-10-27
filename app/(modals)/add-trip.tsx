@@ -1,3 +1,4 @@
+import { CalendarDateField } from '@/components/ui/CalendarDateField';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { useSaveNotice } from '@/components/ui/SaveNotice';
 import { flushLocalWrites, useStorageHealth } from '@/services/localStorage';
@@ -16,6 +17,7 @@ import {
 } from 'react-native';
 
 import { useAppTheme } from '@/hooks';
+import type { Trip } from '@/types';
 import { useExpenseStore } from '@/store';
 
 export default function AddTripModal() {
@@ -32,6 +34,8 @@ export default function AddTripModal() {
     async function finishSave() {
         await flushLocalWrites();
         if (!useStorageHealth.getState().error) useSaveNotice.getState().show('Trip saved');
+        // Keep the disabled modal over underlying actions through a double tap.
+        await new Promise(resolve => setTimeout(resolve, 400));
         router.back();
     }
     const [error, setError] = useState('');
@@ -43,12 +47,14 @@ export default function AddTripModal() {
     const [loadNumber, setLoadNumber] = useState(existing?.loadNumber ?? '');
     const [notes, setNotes] = useState(existing?.notes ?? '');
     const [date, setDate] = useState(
-        existing ? localDate(new Date(existing.date)) : localDate()
+        existing ? existing.calendarDate ?? localDate(new Date(existing.date)) : localDate()
     );
     const [grossPay, setGrossPay] = useState(
         existing?.grossPay != null ? String(existing.grossPay) : ''
     );
 
+    const [grossPayMeaning, setGrossPayMeaning] = useState<NonNullable<Trip['grossPayMeaning']>>(existing?.grossPayMeaning ?? (existing ? 'unknown' : 'carrierRevenue'));
+    const [payableMiles, setPayableMiles] = useState(existing?.payableMiles != null ? String(existing.payableMiles) : '');
     const assignedWeek = existing?.workWeekStart ?? (weekStart && parseDate(weekStart) ? weekStart : undefined);
 
     // Distance tracking
@@ -103,7 +109,9 @@ export default function AddTripModal() {
                 pickup ? `From ${pickup}` :
                     `To ${destination}`;
 
+        if (payableMiles.trim() && !Number.isFinite(parseNumber(payableMiles))) { setError('Enter valid payable miles.'); return; }
         const payload = {
+            calendarDate: date, grossPayMeaning, payableMiles: payableMiles.trim() ? parseNumber(payableMiles) : undefined,
             name,
             pickup: pickup.trim() || undefined,
             destination: destination.trim() || undefined,
@@ -176,8 +184,12 @@ export default function AddTripModal() {
                     pinColor={C.orange}
                 />
 
+                <AppText style={{ color: C.text }}>Amount represents (original amount is preserved):</AppText>
+                {(['carrierRevenue', 'driverEarnings', 'unknown'] as const).map(value => <TouchableOpacity key={value} onPress={() => setGrossPayMeaning(value)} style={{ padding: 12 }}><AppText style={{ color: grossPayMeaning === value ? C.orange : C.muted }}>{value === 'carrierRevenue' ? 'Carrier revenue' : value === 'driverEarnings' ? 'Driver earnings before deductions' : 'Unresolved legacy amount'} {grossPayMeaning === value ? '✓' : ''}</AppText></TouchableOpacity>)}
+                <AppText style={{ color: C.text }}>Payable miles (explicit; may differ from total miles)</AppText>
+                <TextInput accessibilityLabel="Payable miles" value={payableMiles} onChangeText={setPayableMiles} keyboardType="decimal-pad" style={[s.input, { color: C.text }]} />
                 {/* Gross Pay */}
-                <AppText style={[s.label, { color: C.muted }]}>Gross Pay (optional)</AppText>
+                <AppText style={[s.label, { color: C.muted }]}>Revenue / earnings amount (optional)</AppText>
                 <TextInput
                     style={[s.input, { backgroundColor: C.inputBg, borderColor: C.inputBorder, color: C.text }]}
                     accessibilityLabel="Gross pay" value={grossPay}
@@ -280,14 +292,7 @@ export default function AddTripModal() {
 
                 {/* Date */}
                 <AppText style={[s.label, { color: C.muted }]}>Date (YYYY-MM-DD)</AppText>
-                <TextInput
-                    style={[s.input, { backgroundColor: C.inputBg, borderColor: C.inputBorder, color: C.text }]}
-                    accessibilityLabel="Trip date" value={date}
-                    onChangeText={value => { setDate(value); setError(''); }}
-                    placeholder="2026-04-13"
-                    placeholderTextColor={C.placeholder}
-                    keyboardType="numbers-and-punctuation"
-                />
+                <CalendarDateField label="Trip date" value={date} onChange={value => { setDate(value); setError(''); }} />
 
                 {/* Notes */}
                 <AppText style={[s.label, { color: C.muted }]}>Notes (optional)</AppText>

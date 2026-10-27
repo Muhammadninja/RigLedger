@@ -2,8 +2,8 @@ import type { FlexibleExpense, Trip } from '../types';
 import { parseDate } from './validation';
 
 /** Work-week assignment is independent of the actual receipt/trip date. */
-export function ledgerDate(row: { date: string; workWeekStart?: string }): string {
-    return (row.workWeekStart ? parseDate(row.workWeekStart)?.toISOString() : undefined) ?? row.date;
+export function ledgerDate(row: { date: string; workWeekStart?: string; calendarDate?: string }): string {
+    return (row.workWeekStart ? parseDate(row.workWeekStart)?.toISOString() : undefined) ?? (row.calendarDate ? parseDate(row.calendarDate)?.toISOString() : undefined) ?? row.date;
 }
 
 export type LedgerPeriod = { since: Date; until: Date };
@@ -22,4 +22,10 @@ export function allRecordsPeriod(trips: Trip[], expenses: FlexibleExpense[]): Le
     const until = new Date(bounds.max);
     until.setHours(23, 59, 59, 999);
     return { since, until };
+}
+
+/** New records preserve a calendar date across timezone changes; legacy ISO dates
+ * retain their original interpretation rather than inventing a date migration. */
+export function actualDate(row: { date: string; calendarDate?: string }) {
+    return (row.calendarDate ? parseDate(row.calendarDate) : null) ?? new Date(row.date);
 }

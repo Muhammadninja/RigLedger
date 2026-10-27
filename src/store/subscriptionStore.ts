@@ -1,74 +1,35 @@
-import { localStorage } from '../services/localStorage';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { supabase } from '../services/supabase';
 
 export const PAYMENTS_CONFIGURED = false;
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-/** Every feature that can trigger the paywall. Add new keys here as the app grows. */
-export type PaywallSource =
-    | 'tax_statement'
-    | 'export_pdf'
-    | 'analytics'
-    | 'general';
-
+export const MONTHLY_PRICE_USD = 6.99;
+export type PaywallSource = 'tax_statement' | 'export_pdf' | 'analytics' | 'general';
 export interface SubscriptionState {
-    /** True once the user has an active paid subscription. */
     isPremium: boolean;
-    /** Controls visibility of the paywall modal. */
     paywallVisible: boolean;
-    /** Which feature triggered the paywall — drives contextual copy. */
     paywallSource: PaywallSource;
-    /** Controls visibility of the Pro celebration modal. */
     celebrationVisible: boolean;
-
-    // ─── Actions ──────────────────────────────────────────────────────────────
-
-    /** Open the paywall modal, optionally specifying what triggered it. */
     showPaywall: (source?: PaywallSource) => void;
-    /** Close the paywall modal. */
     hidePaywall: () => void;
-    /**
-     * Set premium status. When activating (value=true), also triggers celebration.
-     * Persisted to AsyncStorage so status survives app restarts.
-     */
-    setPremium: (value: boolean) => void;
-    /** Dismiss the celebration modal. */
+    /** Legacy UI compatibility: cannot grant access. */
+    setPremium: (_value: boolean) => void;
     hideCelebration: () => void;
+    refresh: (userId: string | null) => Promise<void>;
 }
-
-// ─── Store ────────────────────────────────────────────────────────────────────
-
-export const useSubscriptionStore = create<SubscriptionState>()(
-    persist(
-        (set) => ({
-            isPremium: false,
-            paywallVisible: false,
-            paywallSource: 'general',
-            celebrationVisible: false,
-
-            showPaywall: (source = 'general') =>
-                set({ paywallVisible: PAYMENTS_CONFIGURED, paywallSource: source }),
-
-            hidePaywall: () =>
-                set({ paywallVisible: false }),
-
-            setPremium: (value) =>
-                set({
-                    isPremium: value,
-                    paywallVisible: false,
-                    celebrationVisible: value, // show celebration on activation
-                }),
-
-            hideCelebration: () =>
-                set({ celebrationVisible: false }),
-        }),
-        {
-            name: 'rigledger-subscription',
-            storage: createJSONStorage(() => localStorage),
-            // Only persist the isPremium flag — never persist modal open state
-            partialize: (state) => ({ isPremium: state.isPremium }),
-        },
-    ),
-);
+let generation = 0;
+export const useSubscriptionStore = create<SubscriptionState>((set) => ({
+    isPremium: false, paywallVisible: false, paywallSource: 'general', celebrationVisible: false,
+    showPaywall: (source = 'general') => set({ paywallVisible: PAYMENTS_CONFIGURED, paywallSource: source }),
+    hidePaywall: () => set({ paywallVisible: false }),
+    setPremium: () => set({ isPremium: false, celebrationVisible: false }),
+    hideCelebration: () => set({ celebrationVisible: false }),
+    refresh: async userId => {
+        const current = ++generation;
+        set({ isPremium: false, celebrationVisible: false });
+        if (!userId) return;
+        try {
+            const { data, error } = await supabase.from('entitlements').select('status,valid_until').eq('user_id', userId).maybeSingle();
+            if (current === generation && !error) set({ isPremium: Boolean(data && ['active', 'canceled'].includes(data.status) && Date.parse(data.valid_until) > Date.now()) });
+        } catch { /* Fail closed. Ledger reading/export remains available. */ }
+    },
+}));

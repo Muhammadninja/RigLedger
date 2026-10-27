@@ -27,3 +27,15 @@ test('client accepts only public Supabase keys', async () => {
     assert.equal(isPublicSupabaseKey(['sb', 'secret', 'fake', 'test', 'key'].join('_')), false);
     assert.equal(isPublicSupabaseKey('not-a-key'), false);
 });
+test('new record calendar date survives timezone changes independently of assigned week', async () => {
+    const { actualDate, ledgerDate } = await load('src/utils/ledgerPeriod.ts');
+    const prior = process.env.TZ;
+    try {
+        const row = { date: '2026-10-06T04:00:00Z', calendarDate: '2026-10-06', workWeekStart: '2026-09-28' };
+        for (const zone of ['America/New_York', 'America/Los_Angeles', 'Pacific/Auckland']) {
+            process.env.TZ = zone;
+            assert.equal(utils.localDate(actualDate(row)), '2026-10-06');
+            assert.equal(utils.localDate(new Date(ledgerDate(row))), '2026-09-28');
+        }
+    } finally { if (prior == null) delete process.env.TZ; else process.env.TZ = prior; }
+});

@@ -27,16 +27,18 @@ import { workWeeks } from '@/utils/workWeeks';
 import { calcDetailedPeriodAnalysis } from '@/store/expenseStore';
 import { allRecordsPeriod, inPeriod, ledgerDate, type LedgerPeriod } from '@/utils/ledgerPeriod';
 import { localDate } from '@/utils/validation';
+import { actualDate } from '@/utils/ledgerPeriod';
+import { tripIncome, applicableExpense } from '@/utils/financial';
 import { fmt } from '@/utils/format';
 import { generateAndShareStatement } from '@/utils/generateStatement';
 
 function tripTotal(trip: Trip): number {
-    return trip.expenses.reduce((sum, e) => sum + e.amount, 0);
+    return trip.expenses.filter(e => applicableExpense(e, trip.compensationSnapshot ?? null)).reduce((sum, e) => sum + e.amount, 0);
 }
 
 function calcRpm(trip: Trip): string {
     const miles = trip.totalMiles ?? 0;
-    const pay = trip.grossPay ?? 0;
+    const pay = tripIncome(trip, null).earnings ?? 0;
     if (miles <= 0 || pay <= 0) return '—';
     const rpm = pay / miles;
     return `$${rpm.toFixed(2)}/mi`;
@@ -139,7 +141,7 @@ function TripCard({
                                 </AppView>
                             ) : null}
                             <AppText style={[xStyles.tripDate, { color: C.muted }]}>
-                                {new Date(trip.date).toLocaleDateString('en-US', {
+                                {actualDate(trip).toLocaleDateString('en-US', {
                                     month: 'short',
                                     day: 'numeric',
                                     year: 'numeric',
@@ -153,7 +155,7 @@ function TripCard({
                                     <AppView style={[xStyles.statChip, { backgroundColor: C.greenBg }]}>
                                         <Ionicons name="cash-outline" size={11} color={C.green} />
                                         <AppText style={[xStyles.statChipText, { color: C.green }]}>
-                                            {fmt(trip.grossPay!)}
+                                            {tripIncome(trip, null).earnings != null ? fmt(tripIncome(trip, null).earnings!) : 'Income unresolved'}
                                         </AppText>
                                     </AppView>
                                 )}
@@ -494,7 +496,7 @@ function TaxStatementSheet({
 
     const activePeriod = PERIODS.find((p) => p.key === selectedPeriod)!;
     const periodTrips = activePeriod.getTrips();
-    const gross = periodTrips.reduce((s, t) => s + (t.grossPay ?? 0), 0);
+
     const reportPeriod = selectedPeriod === 'this-week' ? reportWeeks.range(reportWeeks.current)
         : selectedPeriod === 'last-week' ? reportWeeks.range(lastWeek.getTime())
         : selectedPeriod === 'saved-week' || selectedPeriod === 'pick-week' ? reportWeeks.range(savedWeek)
@@ -505,12 +507,13 @@ function TaxStatementSheet({
         : { since: new Date(now.getFullYear(), now.getMonth(), 1), until: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999) };
     const periodStandalone = flexibleExpenses.filter(row => inPeriod(ledgerDate(row), reportPeriod));
     const analysis = calcDetailedPeriodAnalysis(periodTrips, profile ?? null, fixedExpenses, periodStandalone, reportPeriod.since, reportPeriod.until);
+    const gross = analysis.grossTotal;
     const expenses = analysis.totalDeductions;
     const fixedLabels: Record<string, string> = { dispatchFee: 'Dispatch Fee', cargoInsurance: 'Cargo Insurance', administrationFee: 'Administration Fee', ifta: 'IFTA', eld: 'ELD', def: 'DEF', truckLease: 'Truck Lease', trailerRent: 'Trailer Rent' };
-    const statementCosts = { standalone: periodStandalone, fixedItems: Object.fromEntries(Object.entries(analysis.itemizedFixed).map(([key, value]) => [fixedLabels[key] ?? key, value])) };
+    const statementCosts = { analysis, standalone: periodStandalone, fixedItems: Object.fromEntries(Object.entries(analysis.itemizedFixed).map(([key, value]) => [fixedLabels[key] ?? key, value])) };
     const hasRecords = (!signedIn || cloudLoaded) && (periodTrips.length > 0 || periodStandalone.length > 0 || selectedPeriod.endsWith('week'));
     const reportLabel = selectedPeriod === 'saved-week' || selectedPeriod === 'pick-week' ? reportWeeks.label(savedWeek) : activePeriod.label;
-    const net = gross - expenses;
+    const net = analysis.netTakeHome;
     const miles = periodTrips.reduce((s, t) => s + (t.totalMiles ?? 0), 0);
 
     async function handleGenerate() {
@@ -616,7 +619,7 @@ function TaxStatementSheet({
                     <AppView style={xStyles.summaryRow}>
                         <AppView style={[xStyles.summaryCard, { backgroundColor: C.card, borderColor: C.border }]}>
                             <AppText style={[xStyles.summaryCardVal, { color: C.green }]}>{fmt(gross)}</AppText>
-                            <AppText style={[xStyles.summaryCardLabel, { color: C.muted }]}>Gross</AppText>
+                            <AppText style={[xStyles.summaryCardLabel, { color: C.muted }]}>Income before deductions</AppText>
                         </AppView>
                         <AppView style={[xStyles.summaryCard, { backgroundColor: C.card, borderColor: C.border }]}>
                             <AppText style={[xStyles.summaryCardVal, { color: C.red }]}>{fmt(expenses)}</AppText>
@@ -648,6 +651,8 @@ function TaxStatementSheet({
                         <AppText style={{ color: C.muted, marginBottom: 16 }}>{reportWeeks.label(savedWeek)}</AppText>
                     </AppView>}
 
+                    {!analysis.incomeComplete && <AppText style={{ color: C.orange, padding: 12 }}>Income incomplete; export discloses missing or unresolved amounts.</AppText>}
+                    {analysis.warnings.map(message => <AppText key={message} style={{ color: C.muted, padding: 8 }}>{message}</AppText>)}
                     {signedIn && !cloudLoaded && <AppText accessibilityRole="alert" style={{ color: C.orange, padding: 12 }}>Connect to load full cloud history before printing a statement.</AppText>}
                     {/* Trips count for selected period */}
                     <AppView style={[xStyles.tripsCountBar, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -786,7 +791,7 @@ export default function HistoryScreen() {
     const visibleStandalone = flexibleExpenses.filter(row => inPeriod(ledgerDate(row), currentPeriod) && (!searchText.trim() || `${row.description} ${row.fuelType ?? row.type}`.toLowerCase().includes(searchText.trim().toLowerCase())));
     const selectedWeekStart = filterMode === 'this-week' || filterMode === 'last-week' || (filterMode === 'calendar' && calWeekStart) ? localDate(currentPeriod.since) : undefined;
     const historyAnalysis = calcDetailedPeriodAnalysis(visibleTrips, profile, fixedExpenses, visibleStandalone, currentPeriod.since, currentPeriod.until);
-    const filteredGross = visibleTrips.reduce((s, t) => s + (t.grossPay ?? 0), 0);
+    const filteredGross = historyAnalysis.grossTotal;
     const filteredExpenses = historyAnalysis.totalDeductions;
 
     const isFiltered = filterMode !== 'all' || searchText.trim().length > 0;
@@ -809,8 +814,8 @@ export default function HistoryScreen() {
                     <AppText style={[xStyles.pageTitle, { color: C.text }]}>Trip History</AppText>
                     <AppText style={[xStyles.pageSubtitle, { color: C.muted }]}>
                         {isFiltered
-                            ? `${filteredTrips.length} of ${trips.length} trips · ${fmt(filteredGross)} gross`
-                            : `${trips.length} trip${trips.length !== 1 ? 's' : ''} · ${fmt(filteredGross)} gross`}
+                            ? `${filteredTrips.length} of ${trips.length} trips · ${fmt(filteredGross)} income`
+                            : `${trips.length} trip${trips.length !== 1 ? 's' : ''} · ${fmt(filteredGross)} income`}
                     </AppText>
                 </AppView>
 
@@ -930,7 +935,7 @@ export default function HistoryScreen() {
                 {(isFiltered || trips.length > 0 || flexibleExpenses.length > 0) && (
                     <AppView style={[xStyles.filterSummary, { backgroundColor: C.orangeFaint, borderColor: C.orangeLight }]}>
                         <AppText style={[xStyles.filterSummaryText, { color: C.orangeDark }]}>
-                            {filteredTrips.length} trip{filteredTrips.length !== 1 ? 's' : ''} · {fmt(filteredGross)} gross · {fmt(filteredExpenses)} expenses
+                            {filteredTrips.length} trip{filteredTrips.length !== 1 ? 's' : ''} · {fmt(filteredGross)} income · {fmt(filteredExpenses)} expenses
                         </AppText>
                         <TouchableOpacity
                             onPress={() => { setFilterMode('all'); setCalWeekStart(null); setSearchText(''); setShowCalendar(false); }}

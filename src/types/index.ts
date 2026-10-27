@@ -68,6 +68,8 @@ export interface TruckLease {
 
 /** All amounts are in USD. Frequencies noted in comments. */
 export interface FixedExpenses {
+    driverType?: DriverType;
+    rateHistory?: { effectiveFrom: string; rates: Omit<FixedExpenses, 'rateHistory'> }[];
     dispatchFeePercentage: number;    // % of gross income
     cargoInsurance: CargoInsurance;   // weekly or monthly
     administrationFee: number;        // weekly
@@ -79,10 +81,15 @@ export interface FixedExpenses {
     truckLease: TruckLease;
 }
 
-export type FlexibleExpenseType = 'violation' | 'late_fee' | 'fuel' | 'toll' | 'other';
+export type FlexibleExpenseType = 'violation' | 'late_fee' | 'fuel' | 'toll' | 'other' | 'repair' | 'maintenance' | 'parking' | 'wash' | 'scales' | 'meals' | 'lodging' | 'lease' | 'insurance';
 
 export interface FlexibleExpense {
     workWeekStart?: string;
+    calendarDate?: string;
+    responsibility?: 'business' | 'driver';
+    driverTypeAtEntry?: DriverType;
+    replacesFixedCost?: 'dispatchFee' | 'cargoInsurance' | 'administrationFee' | 'ifta' | 'eld' | 'truckLease' | 'trailerRent';
+    receipt?: { path: string; mimeType: string; size: number };
     id: string;
     type: FlexibleExpenseType;
     description: string;
@@ -108,6 +115,10 @@ export interface ExpenseTotals {
 // ── Trips / Ride History ──────────────────────────────────────────────────────
 
 export interface Trip {
+    calendarDate?: string;
+    grossPayMeaning?: 'carrierRevenue' | 'driverEarnings' | 'unknown';
+    payableMiles?: number;
+    compensationSnapshot?: DriverProfile;
     workWeekStart?: string;
     id: string;
     name: string;           // e.g. "Chicago → LA" (auto-built from pickup/destination)

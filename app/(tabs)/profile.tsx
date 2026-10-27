@@ -1,3 +1,4 @@
+import { accountExport, shareAccountExport, deleteAccount } from '@/services/account';
 import { useAuthStore } from '@/store/authStore';
 import { useExpenseStore } from '@/store/expenseStore';
 import { notify } from '@/utils/alerts';
@@ -12,6 +13,7 @@ import {
     StatusBar,
     StyleSheet,
     Switch,
+    TextInput,
     TouchableOpacity
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -34,6 +36,8 @@ export default function ProfileScreen() {
     const user = useAuthStore(s => s.user);
     const signOut = useAuthStore(s => s.signOut);
     const [signingOut, setSigningOut] = React.useState(false);
+    const [deletionText, setDeletionText] = React.useState('');
+    const [exportText, setExportText] = React.useState('');
     const ledger = useExpenseStore();
     const [cloudBusy, setCloudBusy] = React.useState(false);
     const refreshCloud = async (action: () => void | Promise<void>) => {
@@ -55,6 +59,7 @@ export default function ProfileScreen() {
         setLanguage, setTheme,
     } = useProfileScreen();
 
+    React.useEffect(() => { setExportText(''); setDeletionText(''); }, [user?.id]);
     const activeLang = LANGUAGES.find((l) => l.code === currentLanguage);
     const isPremium = useSubscriptionStore((s) => s.isPremium);
 
@@ -87,7 +92,7 @@ export default function ProfileScreen() {
                     </TouchableOpacity>
                     {user && <AppView style={{ gap: 12 }}>
                         <AppText style={{ color: C.muted }}>
-                            {ledger.isSyncing ? 'Syncing changes…' : ledger.syncQueue.length ? `${ledger.syncQueue.length} changes awaiting cloud backup` : ledger.lastSyncedAt ? 'Cloud backup up to date' : 'Loading cloud backup…'}
+                            {ledger.isSyncing ? 'Syncing changes…' : ledger.syncQueue.length ? `${ledger.syncQueue.length} changes awaiting cloud backup` : ledger.cloudLoaded && ledger.lastSyncedAt ? 'Synchronized with cloud' : 'Loading cloud backup…'}
                         </AppText>
                         <AppText style={{ color: C.muted }}>This device keeps a small offline cache. Full history loads from your account when online.</AppText>
                         {ledger.syncError && <AppText accessibilityRole="alert" style={{ color: C.red }}>{ledger.syncError}</AppText>}
@@ -106,6 +111,16 @@ export default function ProfileScreen() {
                     </AppView>}
                 </AppView>
 
+
+                    <AppView style={{ padding: 16, gap: 16 }}>
+                        <TouchableOpacity accessibilityRole="button" onPress={() => void refreshCloud(async () => { setExportText(accountExport()); await shareAccountExport(); })}><AppText style={{ color: C.orange }}>Export complete account data (JSON)</AppText></TouchableOpacity>
+                        {exportText ? <TextInput accessibilityLabel="Account JSON export" multiline value={exportText} editable={false} selectTextOnFocus style={{ color: C.text, maxHeight: 240, borderWidth: 1, borderColor: C.border, padding: 12 }} /> : null}
+                        {user && <>
+                            <AppText style={{ color: C.muted }}>Delete account, ledger and receipt files permanently. Export first. Pending edits must be synced. Type DELETE MY ACCOUNT to confirm.</AppText>
+                            <TextInput accessibilityLabel="Account deletion confirmation" value={deletionText} onChangeText={setDeletionText} style={{ color: C.text, padding: 12, borderWidth: 1, borderColor: C.border }} />
+                            <TouchableOpacity disabled={cloudBusy || deletionText !== 'DELETE MY ACCOUNT'} onPress={() => void refreshCloud(async () => { await deleteAccount(deletionText); setDeletionText(''); setExportText(''); })}><AppText style={{ color: C.red }}>Permanently delete account</AppText></TouchableOpacity>
+                        </>}
+                    </AppView>
 
                     {/* User Info → dedicated page */}
                     <TouchableOpacity

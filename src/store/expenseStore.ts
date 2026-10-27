@@ -1,5 +1,8 @@
+import { accountLocked } from './accountLocks';
+import { incomeSummary, uniqueExpenses, applicableExpense } from '../utils/financial';
+import { localDate } from '../utils/validation';
 import { ledgerDate } from '../utils/ledgerPeriod';
-import { money, sumMoney, calendarDays } from '../utils/validation';
+import { money, sumMoney, calendarDays, parseDate } from '../utils/validation';
 import { flushLocalWrites } from '../services/localStorage';
 import { localStorage } from '../services/localStorage';
 import { create } from 'zustand';
@@ -21,7 +24,7 @@ import type {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const WEEKS_PER_MONTH = 4.33;
+
 
 // ─── Default values ───────────────────────────────────────────────────────────
 
@@ -55,6 +58,9 @@ export interface FixedDeductionItems {
 }
 
 export interface WeeklyBreakdown {
+    payableMiles: number | null;
+    incomeComplete: boolean;
+    warnings: string[];
     grossIncome: number;
     fixedDeductions: number;
     tripExpenseDeductions: number;
@@ -70,9 +76,13 @@ export interface WeeklyBreakdown {
 }
 
 export interface DetailedPeriodAnalysis {
+    payableMiles: number | null;
+    incomeComplete: boolean;
+    warnings: string[];
+    carrierRevenue: number;
     since: Date;
     until: Date;
-    /** Exact number of days in the range (may be fractional). */
+    /** Inclusive calendar days in the range. */
     days: number;
     tripCount: number;
     grossTotal: number;
@@ -85,7 +95,7 @@ export interface DetailedPeriodAnalysis {
     taxEstimateRate: number;
     /** Amount to set aside for taxes. Zero when netTakeHome ≤ 0 or rate not set. */
     taxProvision: number;
-    /** netTakeHome − taxProvision — money the driver actually keeps. */
+    /** Calculated result after a user-estimated reserve, not bank receipts. */
     postTaxEstimate: number;
 }
 
@@ -140,7 +150,7 @@ interface ExpenseStore {
     setDriverInfo: (info: DriverPersonalInfo) => void;
 
     // ── Fixed expenses ───────────────────────────────────────────────────────
-    setFixedExpenses: (expenses: FixedExpenses) => void;
+    setFixedExpenses: (expenses: FixedExpenses, effectiveFrom?: string) => void;
 
     // ── Global flexible expenses (dashboard) ─────────────────────────────────
     addFlexibleExpense: (expense: Omit<FlexibleExpense, 'id'>) => void;
@@ -208,16 +218,18 @@ function calcWeeklyFixedItemized(
     driverType?: string,
     days: number = 7,
     miles: number = 0,
+    monthDays = 365.2425 / 12,
 ): FixedDeductionItems {
+    if (driverType === 'Company driver') return { dispatchFee: 0, cargoInsurance: 0, administrationFee: 0, ifta: 0, eld: 0, def: 0, truckLease: 0, trailerRent: 0 };
     const scale = days / 7;
-    const weeklyScaled = (v: number) => money(v * scale);
+    const weeklyScaled = (v: number) => v * scale;
 
     const cargoWeekly = fixed.cargoInsurance.frequency === 'weekly'
         ? fixed.cargoInsurance.amount
-        : fixed.cargoInsurance.amount / WEEKS_PER_MONTH;
+        : fixed.cargoInsurance.amount * 7 / monthDays;
     const trailerWeekly = fixed.trailerRent.frequency === 'weekly'
         ? fixed.trailerRent.amount
-        : fixed.trailerRent.amount / WEEKS_PER_MONTH;
+        : fixed.trailerRent.amount * 7 / monthDays;
 
     return {
         // Dispatch fee is a percentage of gross income for the period
@@ -226,8 +238,8 @@ function calcWeeklyFixedItemized(
         administrationFee: weeklyScaled(fixed.administrationFee),
         ifta: weeklyScaled(fixed.ifta),
         eld: weeklyScaled(fixed.eld ?? 0),
-        def: weeklyScaled(fixed.def),
-        truckLease: driverType === 'Lease driver' ? 0 : money(weeklyScaled(fixed.truckLease.fixedPaymentPerWeek) + miles * fixed.truckLease.perMilePayment),
+        def: 0, // Consumables are actual receipts, never an automatic additional accrual.
+        truckLease: weeklyScaled(fixed.truckLease.fixedPaymentPerWeek) + miles * fixed.truckLease.perMilePayment,
         trailerRent: weeklyScaled(trailerWeekly),
     };
 }
@@ -246,23 +258,38 @@ export function calcDetailedPeriodAnalysis(
         return d >= since && d <= until;
     });
 
-    const grossTotal = sumMoney(periodTrips.map(t => t.grossPay ?? 0));
+    const income = incomeSummary(periodTrips, profile);
+    const grossTotal = income.income;
 
-    // Exact fractional days in the range drives proportional fixed-cost scaling
+    // Inclusive calendar dates drive estimated fixed-cost allocations.
     const days = calendarDays(since, until);
 
-    const itemizedFixed = calcWeeklyFixedItemized(fixed, grossTotal, profile?.driverType, days, periodTrips.reduce((sum, t) => sum + t.totalMiles, 0));
+    const expenses = uniqueExpenses(periodTrips, flexibleExpenses.filter(e => { const d = new Date(ledgerDate(e)); return d >= since && d <= until; }));
+    const applicable = expenses.filter(e => applicableExpense(e, profile));
+    const warnings = [...income.warnings];
+    const itemizedFixed: FixedDeductionItems = { dispatchFee: 0, cargoInsurance: 0, administrationFee: 0, ifta: 0, eld: 0, def: 0, truckLease: 0, trailerRent: 0 };
+    const history = fixed.rateHistory;
+    // Unknown historical rates are excluded and disclosed, never invented.
+    for (let date = new Date(since.getFullYear(), since.getMonth(), since.getDate()); date <= until; date.setDate(date.getDate() + 1)) {
+        const key = localDate(date);
+        const rates = history?.filter(v => v.effectiveFrom <= key).sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0]?.rates;
+        if (!rates) { if (profile?.driverType !== 'Company driver') warnings.push('Fixed rates unavailable for some dates; legacy settings preserved but excluded until explicitly dated.'); continue; }
+        const dayTrips = periodTrips.filter(t => localDate(new Date(ledgerDate(t))) === key);
+        const dayRevenue = incomeSummary(dayTrips, profile).carrierRevenue;
+        if (rates.dispatchFeePercentage > 0 && (rates.driverType ?? profile?.driverType) !== 'Company driver' && dayTrips.some(t => t.grossPayMeaning !== 'carrierRevenue' || t.grossPay == null)) warnings.push('Dispatch estimate incomplete: carrier revenue is missing for some trips.');
+        const items = calcWeeklyFixedItemized(rates, dayRevenue, rates.driverType ?? profile?.driverType, 1, dayTrips.reduce((sum, t) => sum + t.totalMiles, 0), new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate());
+        // An actual payment replaces the corresponding estimate in its assigned work week.
+        const week = computeWorkWeekStart(profile?.workPeriodStart ?? 'M', date).getTime();
+        const actual = applicable.filter(e => computeWorkWeekStart(profile?.workPeriodStart ?? 'M', new Date(ledgerDate(e))).getTime() === week);
+        for (const expense of actual) {
+            const key = expense.replacesFixedCost ?? (expense.type === 'lease' ? 'truckLease' : expense.type === 'insurance' ? 'cargoInsurance' : undefined);
+            if (key) items[key] = 0;
+        }
+        for (const k of Object.keys(items) as (keyof FixedDeductionItems)[]) itemizedFixed[k] += items[k];
+    }
+    for (const k of Object.keys(itemizedFixed) as (keyof FixedDeductionItems)[]) itemizedFixed[k] = money(itemizedFixed[k]);
     const fixedTotal = sumMoney(Object.values(itemizedFixed));
-
-    const tripVariableCosts = periodTrips.reduce(
-        (sum, t) => sum + sumMoney(t.expenses.map(e => e.amount)),
-        0,
-    );
-    const flexVariableCosts = flexibleExpenses
-        .filter((e) => { const d = new Date(ledgerDate(e)); return d >= since && d <= until; })
-        .reduce((sum, e) => sum + e.amount, 0);
-
-    const variableTotal = sumMoney([tripVariableCosts, flexVariableCosts]);
+    const variableTotal = sumMoney(applicable.map(e => e.amount));
     const totalDeductions = sumMoney([fixedTotal, variableTotal]);
     const netTakeHome = money(grossTotal - totalDeductions);
 
@@ -277,6 +304,8 @@ export function calcDetailedPeriodAnalysis(
         until,
         days,
         tripCount: periodTrips.length,
+        payableMiles: periodTrips.some(t => t.payableMiles != null) ? periodTrips.reduce((sum, t) => sum + (t.payableMiles ?? 0), 0) : null,
+        incomeComplete: income.incomeComplete, carrierRevenue: income.carrierRevenue, warnings: [...new Set(warnings)],
         grossTotal,
         itemizedFixed,
         fixedTotal,
@@ -322,6 +351,7 @@ export const useExpenseStore = create<ExpenseStore>()(
             const set = setRaw;
             const commit = (patch: Partial<ExpenseStore>, task?: SyncTask) => {
                 const state = get();
+                if (accountLocked(state.userId)) throw new Error('Account deletion is in progress. Wait for its result before editing.');
                 if (state.userId && task) {
                     task.baseRevision = state.cloudVersions[taskKey(task, state.userId)] ?? 0;
                     patch.syncQueue = enqueueTask(state.syncQueue, task, state.userId);
@@ -368,9 +398,16 @@ export const useExpenseStore = create<ExpenseStore>()(
                 commit({ profile: saved }, { type: 'upsert_profile', payload: saved, timestamp: Date.now() });
             },
             setDriverInfo: (info) => commit({ driverInfo: info }, { type: 'upsert_driver_info', payload: info, timestamp: Date.now() }),
-            setFixedExpenses: (expenses) => commit({ fixedExpenses: expenses }, { type: 'upsert_fixed_expenses', payload: expenses, timestamp: Date.now() }),
+            setFixedExpenses: (expenses, effectiveFrom = localDate()) => {
+                if (!parseDate(effectiveFrom)) throw new Error('Invalid effective date.');
+                const { rateHistory: _ignored, ...inputRates } = expenses;
+                const rates = { ...inputRates, driverType: get().profile?.driverType };
+                const today = effectiveFrom;
+                const saved = { ...rates, rateHistory: [...(get().fixedExpenses.rateHistory ?? []).filter(v => v.effectiveFrom !== today), { effectiveFrom: today, rates }] };
+                commit({ fixedExpenses: saved }, { type: 'upsert_fixed_expenses', payload: saved, timestamp: Date.now() });
+            },
             addFlexibleExpense: (expense) => {
-                const saved = { ...expense, id: genId() };
+                const saved = { ...expense, driverTypeAtEntry: expense.driverTypeAtEntry ?? get().profile?.driverType, id: genId() };
                 commit({ flexibleExpenses: [...get().flexibleExpenses, saved] }, { type: 'upsert_expense', payload: saved, timestamp: Date.now() });
             },
             updateFlexibleExpense: (id, updates) => {
@@ -382,13 +419,13 @@ export const useExpenseStore = create<ExpenseStore>()(
             removeFlexibleExpense: (id) => commit({ flexibleExpenses: get().flexibleExpenses.filter(item => item.id !== id) }, { type: 'delete_expense', payload: { id }, timestamp: Date.now() }),
             clearFlexibleExpenses: () => { for (const item of [...get().flexibleExpenses]) get().removeFlexibleExpense(item.id); },
             addTrip: (trip) => {
-                const saved = { ...trip, id: genId(), expenses: [] };
+                const saved = { ...trip, compensationSnapshot: trip.compensationSnapshot ?? get().profile ?? undefined, id: genId(), expenses: [] };
                 commit({ trips: [saved, ...get().trips] }, { type: 'upsert_trip', payload: saved, timestamp: Date.now() });
                 return saved.id;
             },
             removeTrip: (id) => commit({ trips: get().trips.filter(item => item.id !== id) }, { type: 'delete_trip', payload: { id }, timestamp: Date.now() }),
             updateTrip: (id, updates) => editTrip(id, trip => ({ ...trip, ...updates })),
-            addExpenseToTrip: (id, expense) => editTrip(id, trip => ({ ...trip, expenses: [...trip.expenses, { ...expense, id: genId() }] })),
+            addExpenseToTrip: (id, expense) => editTrip(id, trip => ({ ...trip, expenses: [...trip.expenses, { ...expense, driverTypeAtEntry: trip.compensationSnapshot?.driverType ?? get().profile?.driverType, id: genId() }] })),
             removeExpenseFromTrip: (id, expenseId) => editTrip(id, trip => ({ ...trip, expenses: trip.expenses.filter(item => item.id !== expenseId) })),
             updateExpenseInTrip: (id, expenseId, updates) => editTrip(id, trip => ({ ...trip, expenses: trip.expenses.map(item => item.id === expenseId ? { ...item, ...updates } : item) })),
 
@@ -585,43 +622,11 @@ export const useExpenseStore = create<ExpenseStore>()(
                 const { trips, profile, fixedExpenses } = get();
                 const selected = trips.filter((t) => tripIds.includes(t.id));
 
-                if (selected.length === 0) {
-                    const zero: DetailedPeriodAnalysis = {
-                        since: new Date(), until: new Date(), days: 0, tripCount: 0,
-                        grossTotal: 0, itemizedFixed: { dispatchFee: 0, cargoInsurance: 0, administrationFee: 0, ifta: 0, eld: 0, def: 0, truckLease: 0, trailerRent: 0 },
-                        fixedTotal: 0, variableTotal: 0, totalDeductions: 0, netTakeHome: 0,
-                        taxEstimateRate: 0, taxProvision: 0, postTaxEstimate: 0,
-                    };
-                    return zero;
-                }
-
-                const timestamps = selected.map((t) => new Date(ledgerDate(t)).getTime());
-                const since = new Date(Math.min(...timestamps));
-                const until = new Date(Math.max(...timestamps));
-                until.setHours(23, 59, 59, 999);
-                since.setHours(0, 0, 0, 0);
-                const days = calendarDays(since, until);
-
-                const grossTotal = sumMoney(selected.map(t => t.grossPay ?? 0));
-                const itemizedFixed = calcWeeklyFixedItemized(fixedExpenses, grossTotal, profile?.driverType, days, selected.reduce((sum, t) => sum + t.totalMiles, 0));
-                const fixedTotal = sumMoney(Object.values(itemizedFixed));
-                // Only expenses attached to the selected trips — no global dashboard expenses
-                const variableTotal = money(selected.reduce(
-                    (sum, t) => sum + sumMoney(t.expenses.map(e => e.amount)),
-                    0,
-                ));
-                const totalDeductions = sumMoney([fixedTotal, variableTotal]);
-                const netTakeHome = money(grossTotal - totalDeductions);
-                const taxEstimateRate = profile?.taxEstimateRate ?? 0;
-                const taxProvision = netTakeHome > 0 && taxEstimateRate > 0
-                    ? money((netTakeHome * taxEstimateRate) / 100) : 0;
-
-                return {
-                    since, until, days, tripCount: selected.length,
-                    grossTotal, itemizedFixed, fixedTotal, variableTotal,
-                    totalDeductions, netTakeHome, taxEstimateRate,
-                    taxProvision, postTaxEstimate: money(netTakeHome - taxProvision),
-                };
+                const timestamps = selected.map(t => new Date(ledgerDate(t)).getTime());
+                const since = selected.length ? new Date(Math.min(...timestamps)) : new Date();
+                const until = selected.length ? new Date(Math.max(...timestamps)) : new Date();
+                since.setHours(0, 0, 0, 0); until.setHours(23, 59, 59, 999);
+                return calcDetailedPeriodAnalysis(selected, profile, fixedExpenses, [], since, until);
             },
 
             getPeriodAnalysis: (since, until) => {
@@ -640,45 +645,16 @@ export const useExpenseStore = create<ExpenseStore>()(
                     return d >= weekStart && d < weekEnd;
                 });
 
-                // Gross income: actual trip gross for dispatch calc; fallback for display only
-                const tripsGross = sumMoney(weekTrips.map(t => t.grossPay ?? 0));
-                const grossIncome = tripsGross;
-
-                // Dispatch fee is revenue-based — pass actual trips gross (no fallback)
-                // so a zero-trip week gives $0 dispatch while fixed costs still accrue.
-                const fixedItems = calcWeeklyFixedItemized(fixedExpenses, tripsGross, profile?.driverType, 7, weekTrips.reduce((sum, t) => sum + t.totalMiles, 0));
-                const fixedDeductions = sumMoney(Object.values(fixedItems));
-
-                // Trip-level expenses for this week's trips
-                const tripExpenseDeductions = weekTrips.reduce(
-                    (sum, t) => sum + sumMoney(t.expenses.map(e => e.amount)),
-                    0,
-                );
-
-                // Global flexible (dashboard) expenses – all logged ones
-                const flexibleDeductions = sumMoney(flexibleExpenses.filter(e => { const d = new Date(ledgerDate(e)); return d >= weekStart && d < weekEnd; }).map(e => e.amount));
-
-                const totalDeductions = sumMoney([fixedDeductions, tripExpenseDeductions, flexibleDeductions]);
-                const netIncome = money(grossIncome - totalDeductions);
-
-                // Days elapsed so far in the current work week (capped to 7)
-                const now = new Date();
-                const elapsedMs = Math.min(now.getTime() - weekStart.getTime(), 7 * 24 * 60 * 60 * 1000);
-                const days = Math.max(1, Math.ceil(elapsedMs / (24 * 60 * 60 * 1000)));
-
-                const totalMiles = weekTrips.reduce((sum, t) => sum + (t.totalMiles ?? 0), 0);
-
+                weekEnd.setMilliseconds(-1);
+                const analysis = calcDetailedPeriodAnalysis(trips, profile, fixedExpenses, flexibleExpenses, weekStart, weekEnd);
+                const tripExpenseDeductions = sumMoney(uniqueExpenses(weekTrips, []).filter(e => applicableExpense(e, profile)).map(e => e.amount));
                 return {
-                    grossIncome,
-                    fixedDeductions,
-                    tripExpenseDeductions,
-                    flexibleDeductions,
-                    totalDeductions,
-                    netIncome,
-                    weeklyTripCount: weekTrips.length,
-                    fixedItems,
-                    days,
-                    totalMiles,
+                    payableMiles: analysis.payableMiles, incomeComplete: analysis.incomeComplete, warnings: analysis.warnings,
+                    grossIncome: analysis.grossTotal, fixedDeductions: analysis.fixedTotal,
+                    tripExpenseDeductions, flexibleDeductions: money(analysis.variableTotal - tripExpenseDeductions),
+                    totalDeductions: analysis.totalDeductions, netIncome: analysis.netTakeHome,
+                    weeklyTripCount: weekTrips.length, fixedItems: analysis.itemizedFixed, days: 7,
+                    totalMiles: weekTrips.reduce((sum, t) => sum + t.totalMiles, 0),
                 };
             },
         });

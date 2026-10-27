@@ -16,7 +16,7 @@ No credentials are recorded here.
 - SQL migrations enable/force RLS on profiles, fixed_expenses and trips. Owner
   guards are restrictive to protect against permissive legacy policies.
 - An optional receipts migration defines a private bucket with both owner and
-  user-prefix checks. It prepares security; it does not implement a receipts UI.
+  user-prefix checks. Receipt controls and metadata are now implemented; see BACKEND.md.
 
 `npm run test:security` boots a new temporary PostgreSQL instance with two fixture
 users and authenticated/anonymous roles. Positive own-user controls and negative
@@ -44,3 +44,15 @@ schema. Expense sync relies on Supabase Auth JWTs and database RLS, whose deploy
 configuration remains open. The separate write-only Feedback endpoint does not
 access Supabase, expenses or receipts; its server token is restricted to the
 private GitHub issue queue. See FEEDBACK.md for its public submission limits.
+
+## 2026-10-26 implementation update
+
+The new additive financial-backend migration was tested only in a disposable
+PostgreSQL cluster. Receipt metadata has owner and parent checks; client trip and
+expense hard deletes are revoked to preserve tombstones. Entitlement writes and
+payment event processing are server-only. A persisted client premium flag is no
+longer authoritative. Account deletion derives ownership from an Auth-verified
+JWT and cleans files before deleting Auth. Server credentials are never imported
+by Expo. Backend HTTP tests remain blocked: no local Supabase stack or designated
+test keys are available. No existing project was contacted or migrated for this
+work. See the current [verification report](VERIFICATION.md).

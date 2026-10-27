@@ -25,7 +25,7 @@ export function usePaywall() {
      */
     const gate = useCallback(
         <T>(source: PaywallSource, action: () => T): T | undefined => {
-            if (!PAYMENTS_CONFIGURED || isPremium) return action();
+            if (source === 'export_pdf' || source === 'tax_statement' || !PAYMENTS_CONFIGURED || isPremium) return action();
             showPaywall(source);
             return undefined;
         },

@@ -27,6 +27,8 @@ import type { FlexibleExpense, Trip } from '@/types';
 import { inPeriod, ledgerDate } from '@/utils/ledgerPeriod';
 import { sumMoney, money, localDate } from '@/utils/validation';
 import { workWeeks } from '@/utils/workWeeks';
+import { actualDate } from '@/utils/ledgerPeriod';
+import { tripIncome, uniqueExpenses, applicableExpense } from '@/utils/financial';
 import { fmt, fmtDec } from '@/utils/format';
 
 // ─── Hero ─────────────────────────────────────────────────────────────────────
@@ -66,7 +68,7 @@ function HeroCard({
                 <AppView style={[s.heroBadge, { backgroundColor: C.orangeFaint }]}>
                     <Ionicons name="wallet-outline" size={14} color={C.orange} />
                     <AppText style={[s.heroBadgeText, { color: C.orange }]}>
-                        {mode === 'trips' ? 'Selected Trip Gross' : 'Weekly Gross'}
+                        {driverType === 'Owner operator' ? 'Estimated business profit' : 'Driver earnings after deductions'}
                     </AppText>
                 </AppView>
                 <AppView style={s.heroMeta}>
@@ -74,8 +76,10 @@ function HeroCard({
                     {driverType && <AppText style={[s.heroDriver, { color: C.muted }]}>{driverType}</AppText>}
                 </AppView>
             </AppView>
-            <AppText style={[s.heroAmount, { color: C.text }]}>{fmt(gross)}</AppText>
+            <AppText style={[s.heroAmount, { color: C.text }]}>{bd.incomeComplete ? fmt(net) : 'Incomplete income'}</AppText>
             <AppText style={[s.heroTripNote, { color: C.muted }]}>{label}</AppText>
+            <AppText style={{ color: C.muted, marginTop: 10 }}>{mode === 'trips' ? 'Selected trips only; standalone expenses excluded. Estimated fixed costs allocated by calendar day.' : 'Includes trip and standalone expenses, plus estimated fixed costs.'} This is not a bank balance.</AppText>
+            {bd.warnings.map(warning => <AppText key={warning} style={{ color: C.muted, marginTop: 6 }}>{warning}</AppText>)}
             {mode === 'week' && daysUntilReset !== undefined && (
                 <AppView style={[s.resetPill, { backgroundColor: C.inputBg }]}>
                     <Ionicons name="refresh-outline" size={11} color={C.muted} />
@@ -86,17 +90,18 @@ function HeroCard({
             )}
             {mode === 'week' && <AppView accessibilityLabel="Pay per mile" style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 12, borderRadius: 10, backgroundColor: C.bg }}>
                 <Ionicons name="speedometer-outline" size={14} color={C.orange} />
-                <AppText style={{ color: C.muted, fontSize: 12 }}>Pay / Mile</AppText>
+                <AppText style={{ color: C.muted, fontSize: 12 }}>Income / total mile</AppText>
                 <AppText style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{payPerMile != null ? `$${payPerMile.toFixed(2)}` : '—'}</AppText>
             </AppView>}
+            <AppText style={{ color: C.muted, marginTop: 10 }}>Entered payable miles: {bd.payableMiles == null ? 'not provided' : bd.payableMiles.toLocaleString()}</AppText>
             <AppView style={[s.heroFooter, { backgroundColor: C.bg }]}>
                 <AppView style={s.heroStat}>
-                    <AppText style={[s.heroStatLabel, { color: C.muted }]}>Gross</AppText>
+                    <AppText style={[s.heroStatLabel, { color: C.muted }]}>Income before deductions</AppText>
                     <AppText style={[s.heroStatValue, { color: C.text }]}>{fmt(gross)}</AppText>
                 </AppView>
                 <AppView style={[s.heroStatDivider, { backgroundColor: C.border }]} />
                 <AppView style={s.heroStat}>
-                    <AppText style={[s.heroStatLabel, { color: C.muted }]}>Net</AppText>
+                    <AppText style={[s.heroStatLabel, { color: C.muted }]}>Calculated result</AppText>
                     <AppText style={[s.heroStatValue, { color: net < 0 ? C.red : C.text }]}>
                         {fmt(net)}
                     </AppText>
@@ -202,7 +207,7 @@ function BreakdownCard({
             {/* Gross income anchor */}
             <AppView style={[s.breakdownDivider, { backgroundColor: C.border }]} />
             <AppView style={s.wfGrossRow}>
-                <AppText style={[s.wfGrossLabel, { color: C.muted }]}>Gross Income</AppText>
+                <AppText style={[s.wfGrossLabel, { color: C.muted }]}>Income before deductions</AppText>
                 <AppText style={[s.wfGrossValue, { color: C.text }]}>{fmtDec(gross)}</AppText>
             </AppView>
 
@@ -211,7 +216,7 @@ function BreakdownCard({
                 <>
                     <AppView style={[s.breakdownDivider, { backgroundColor: C.border }]} />
                     <AppText style={[s.wfStageLabel, { color: C.faint }]}>
-                        Fixed Expenses
+                        Estimated fixed allocations
                     </AppText>
                     {fixedItems.dispatchFee > 0 && (
                         <WaterfallRow C={C} label="Dispatch Fee" value={fixedItems.dispatchFee} accent={colors.danger} />
@@ -244,7 +249,7 @@ function BreakdownCard({
             <AppView style={[s.breakdownDivider, { backgroundColor: C.border }]} />
             <WaterfallRow
                 C={C}
-                label="Net Profit"
+                label="Calculated result"
                 value={0}
                 running={netIncome}
                 isTotal
@@ -303,12 +308,12 @@ function TripSelectorCard({
                                     {trip.name}
                                 </AppText>
                                 <AppText style={[s.tripSelectMeta, { color: C.muted }]}>
-                                    {new Date(trip.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                                    {actualDate(trip).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                     {trip.totalMiles > 0 ? ` · ${trip.totalMiles.toLocaleString()} mi` : ''}
                                 </AppText>
                             </AppView>
                             <AppText style={[s.tripSelectGross, { color: C.text }]}>
-                                {trip.grossPay ? fmt(trip.grossPay) : '—'}
+                                {tripIncome(trip, null).earnings != null ? fmt(tripIncome(trip, null).earnings!) : 'Income unresolved'}
                             </AppText>
                         </TouchableOpacity>
                     </React.Fragment>
@@ -366,7 +371,7 @@ function ExpenseRow({
                     </AppText>
                 ) : (
                     <AppText style={[s.expenseDate, { color: C.faint }]}>
-                        {new Date(item.date).toLocaleDateString('en-US', {
+                        {actualDate(item).toLocaleDateString('en-US', {
                             month: 'short', day: 'numeric', year: 'numeric',
                         })}
                     </AppText>
@@ -462,7 +467,7 @@ export default function DashboardScreen() {
     const weekExpenses = flexibleExpenses.filter(expense => inPeriod(ledgerDate(expense), selectedPeriod));
     const periodStandalone = mode === 'trips' ? [] : weekExpenses;
     const addWeekExpense = () => router.push({ pathname: '/(modals)/add-expense', params: { weekStart: localDate(new Date(activeWeek)) } });
-    const displayFuel = sumMoney([...periodTrips.flatMap(trip => trip.expenses), ...periodStandalone].filter(expense => expense.type === 'fuel').map(expense => expense.amount));
+    const displayFuel = sumMoney(uniqueExpenses(periodTrips, periodStandalone).filter(expense => expense.type === 'fuel' && applicableExpense(expense, profile)).map(expense => expense.amount));
 
     // Performance metrics
     const payPerMile = displayMiles > 0 ? displayGross / displayMiles : null;
@@ -604,7 +609,7 @@ export default function DashboardScreen() {
                     <Ionicons name="chevron-forward" size={18} color={C.faint} />
                 </TouchableOpacity>
 
-                {mode === 'week' && !historical && <AppView accessibilityLabel="Standalone Expenses" style={[s.expenseList, { backgroundColor: C.card, borderColor: C.border }]}>
+                {mode === 'week' && <AppView accessibilityLabel="Standalone Expenses" style={[s.expenseList, { backgroundColor: C.card, borderColor: C.border }]}>
                     <AppView style={s.ledgerHeader}>
                         <AppView style={{ flex: 1 }}>
                             <AppText style={[s.ledgerTitle, { color: C.text }]}>Expenses</AppText>

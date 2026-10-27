@@ -37,10 +37,10 @@ test('standalone expense validation, CRUD, cents, reload, and narrow layout', as
     expect((await state(page)).flexibleExpenses).toHaveLength(0);
     await page.getByLabel('Expense amount', { exact: true }).fill('12.34');
     await page.getByLabel('Expense note').fill('Browser test');
-    await page.getByLabel('Expense date').fill('2026-02-30');
+    await page.getByLabel('Expense date', { exact: true }).fill('2026-02-30');
     await page.getByText('Add Expense', { exact: true }).last().click();
     await expect(page.getByText('Enter a valid date: YYYY-MM-DD.')).toBeVisible();
-    await page.getByLabel('Expense date').fill('2026-10-11');
+    await page.getByLabel('Expense date', { exact: true }).fill('2026-10-11');
     await page.screenshot({ path: `test-results/${test.info().project.name}-expense-form.png` });
     await page.getByText('Add Expense', { exact: true }).dblclick();
     await expect.poll(async () => (await state(page)).flexibleExpenses.length).toBe(1);
@@ -48,6 +48,7 @@ test('standalone expense validation, CRUD, cents, reload, and narrow layout', as
     await page.getByLabel('Edit Browser test', { exact: true }).click();
     await page.getByLabel('Expense amount', { exact: true }).fill('20.01');
     await page.getByText('Save Changes', { exact: true }).click();
+    await expect(page).not.toHaveURL(/add-(expense|trip)/);
     await expect.poll(async () => (await state(page)).flexibleExpenses[0].amount).toBe(20.01);
     await page.reload();
     await expect(page.getByText('Browser test', { exact: true })).toBeVisible();
@@ -63,10 +64,16 @@ test('standalone expense validation, CRUD, cents, reload, and narrow layout', as
 test('diesel and DEF share one receipt, retain breakdown, and edit together', async ({ page }) => {
     await openExpense(page);
     await page.getByText('Fuel', { exact: true }).click();
+    await page.getByLabel('Expense amount', { exact: true }).fill('80.25');
+    await page.getByText('Show fuel details / gallons / DEF', { exact: true }).click();
     await page.getByRole('button', { name: 'Calculate by gallons' }).click();
     await page.getByLabel('Fuel price per gallon', { exact: true }).fill('3.999');
     await page.getByLabel('Fuel gallons', { exact: true }).fill('12.345');
-    await page.getByText('DEF included on this receipt', { exact: true }).click();
+    await page.getByRole('button', { name: 'Enter total', exact: true }).click();
+    await expect(page.getByLabel('Expense amount', { exact: true })).toHaveValue('80.25');
+    await page.getByRole('button', { name: 'Calculate by gallons', exact: true }).click();
+    await expect(page.getByLabel('Fuel gallons', { exact: true })).toHaveValue('12.345');
+    await page.getByText('Add DEF to diesel amount (diesel input excludes DEF)', { exact: true }).click();
     await page.getByText('Add Expense', { exact: true }).last().click();
     await expect(page.getByText('Enter valid positive DEF price and gallons.')).toBeVisible();
     expect((await state(page)).flexibleExpenses).toHaveLength(0);
@@ -82,6 +89,7 @@ test('diesel and DEF share one receipt, retain breakdown, and edit together', as
     await expect(page.getByText('DEF Total:', { exact: false })).toBeVisible();
     await page.getByLabel('DEF gallons', { exact: true }).fill('10');
     await page.getByText('Save Changes', { exact: true }).click();
+    await expect(page).not.toHaveURL(/add-(expense|trip)/);
     await expect.poll(async () => (await state(page)).flexibleExpenses[0].amount).toBe(79.27);
 });
 
@@ -111,12 +119,14 @@ test('trip CRUD, offline manual cities, date filters, trip expense CRUD, and per
     await page.getByLabel('Edit expense', { exact: true }).click();
     await page.getByLabel('Expense amount', { exact: true }).fill('1.20');
     await page.getByText('Save Changes', { exact: true }).click();
+    await expect(page).not.toHaveURL(/add-(expense|trip)/);
     await expect.poll(async () => (await state(page)).trips[0].expenses[0].amount).toBe(1.2);
     await page.getByLabel('Delete expense', { exact: true }).click();
     await expect.poll(async () => (await state(page)).trips[0].expenses.length).toBe(0);
     await page.getByText('Edit Trip', { exact: true }).click();
     await page.getByLabel('Gross pay', { exact: true }).fill('2000');
     await page.getByText('Save Changes', { exact: true }).click();
+    await expect(page).not.toHaveURL(/add-(expense|trip)/);
     await expect.poll(async () => (await state(page)).trips[0].grossPay).toBe(2000);
     await page.screenshot({ path: `test-results/${test.info().project.name}-history.png` });
     await page.getByText('Last Week', { exact: true }).click();
@@ -147,7 +157,7 @@ test('quick fuel entry needs only a total and confirms successful local saving',
 test('trip report opens escaped, itemized HTML and invokes its print dialog', async ({ page, context }) => {
     await page.evaluate(() => {
         const current = JSON.parse(localStorage.getItem('rigledger-expense-store')!).state;
-        current.trips = [{ id: 'report-test', name: '<script>Test</script>', date: '2026-10-11T12:00:00Z', grossPay: 100.3, totalMiles: 100, distanceTrackingMethod: 'manual', expenses: [{ id: 'report-expense', type: 'toll', description: 'Test toll', date: '2026-10-11T12:00:00Z', amount: .3 }] }];
+        current.trips = [{ id: 'report-test', name: '<script>Test</script>', date: '2026-10-11T12:00:00Z', grossPay: 100.3, grossPayMeaning: 'driverEarnings', totalMiles: 100, distanceTrackingMethod: 'manual', expenses: [{ id: 'report-expense', type: 'toll', description: 'Test toll', date: '2026-10-11T12:00:00Z', amount: .3 }] }];
         localStorage.setItem('rigledger-expense-store', JSON.stringify({ state: current, version: 0 }));
         localStorage.setItem('rigledger-subscription', JSON.stringify({ state: { isPremium: true }, version: 0 }));
     });
@@ -178,7 +188,7 @@ test('trip report opens escaped, itemized HTML and invokes its print dialog', as
 test('saved week selection updates dashboard totals and returns to current week', async ({ page }) => {
     await page.evaluate(() => {
         const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
-        data.state.trips = [{ id: 'saved-trip', name: 'Saved trip', date: '2026-01-07T12:00:00', grossPay: 1500, totalMiles: 100, expenses: [{ id: 'fuel', type: 'fuel', amount: 100 }] }];
+        data.state.trips = [{ id: 'saved-trip', name: 'Saved trip', date: '2026-01-07T12:00:00', grossPay: 1500, grossPayMeaning: 'driverEarnings', totalMiles: 100, expenses: [{ id: 'fuel', type: 'fuel', amount: 100 }] }];
         data.state.flexibleExpenses = [{ id: 'parking', type: 'other', amount: 50, date: '2026-01-08T12:00:00', description: 'Parking' }];
         localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
     });
@@ -191,7 +201,7 @@ test('saved week selection updates dashboard totals and returns to current week'
     await expect(page.getByText('No trips logged this week', { exact: true })).toBeVisible();
 });
 
-test('dashboard expense list is current-week only and History hides its standalone list', async ({ page }) => {
+test('dashboard expense list follows selected week and History hides its standalone list', async ({ page }) => {
     await page.evaluate(() => {
         const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
         data.state.flexibleExpenses = [
@@ -205,8 +215,8 @@ test('dashboard expense list is current-week only and History hides its standalo
     await expect(expenses.getByText('Current week parking', { exact: true })).toBeVisible();
     await expect(expenses.getByText('Previous week toll', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Week 1 · Sep 28 – Oct 4, 2026', exact: true }).click();
-    await expect(expenses).toHaveCount(0);
-    await expect(page.getByText('Previous week toll', { exact: true })).toHaveCount(0);
+    await expect(expenses).toBeVisible();
+    await expect(expenses.getByText('Previous week toll', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: /^Current Week · Week/ }).click();
     await expect(expenses.getByText('Current week parking', { exact: true })).toBeVisible();
     await expect(expenses.getByText('Previous week toll', { exact: true })).toHaveCount(0);
@@ -231,7 +241,7 @@ test('Last Week assigns new trips and expenses to that week regardless of their 
     await page.getByRole('button', { name: 'Add history expense', exact: true }).click();
     await page.getByLabel('Expense amount', { exact: true }).fill('120');
     await page.getByLabel('Expense note').fill('Last week receipt');
-    await page.getByLabel('Expense date').fill('2026-10-11');
+    await page.getByLabel('Expense date', { exact: true }).fill('2026-10-11');
     await page.getByRole('button', { name: 'Add Expense', exact: true }).click();
     await expect(page.getByLabel('History Standalone Expenses')).toHaveCount(0);
     expect((await state(page)).flexibleExpenses[0].workWeekStart).toBe('2026-09-28');
@@ -267,12 +277,13 @@ test('history and printed statement include standalone fuel instead of zero expe
 test('weekly statement uses assigned week and reconciles fuel, trip, and fixed expenses', async ({ page, context }) => {
     await page.evaluate(() => {
         const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
-        data.state.trips = [{ id: 'weekly-trip', name: 'Previous week load', date: '2026-10-11T12:00:00Z', workWeekStart: '2026-09-28', grossPay: 1000, totalMiles: 100, distanceTrackingMethod: 'manual', expenses: [{ id: 'toll', type: 'toll', description: 'Trip toll', date: '2026-10-11T12:00:00Z', amount: 10 }] }];
+        data.state.trips = [{ id: 'weekly-trip', name: 'Previous week load', date: '2026-10-11T12:00:00Z', workWeekStart: '2026-09-28', grossPay: 1000, grossPayMeaning: 'driverEarnings', totalMiles: 100, distanceTrackingMethod: 'manual', expenses: [{ id: 'toll', type: 'toll', description: 'Trip toll', date: '2026-10-11T12:00:00Z', amount: 10 }] }];
         data.state.flexibleExpenses = [
             { id: 'fuel', type: 'fuel', description: 'Weekly receipt', date: '2026-10-11T12:00:00Z', workWeekStart: '2026-09-28', amount: 120, dieselAmount: 100, defAmount: 20, fuelType: 'Diesel' },
             { id: 'outside-week', type: 'other', description: 'Outside selected week', date: '2026-09-21T12:00:00Z', amount: 999 },
         ];
         data.state.fixedExpenses.administrationFee = 70;
+        data.state.fixedExpenses.rateHistory = [{ effectiveFrom: '2026-09-01', rates: { ...data.state.fixedExpenses } }];
         localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
     });
     await page.reload();
@@ -289,7 +300,7 @@ test('weekly statement uses assigned week and reconciles fuel, trip, and fixed e
     await expect(report.getByRole('row', { name: 'Other Expenses $10.00', exact: true })).toBeVisible();
     await expect(report.getByRole('row', { name: /^Standalone Expenses \$/ })).toHaveCount(0);
     await expect(report.getByRole('row', { name: /^Trip Expenses \$/ })).toHaveCount(0);
-    await expect(report.getByRole('row', { name: 'Net Income $800.00', exact: true })).toBeVisible();
+    await expect(report.getByRole('row', { name: 'Calculated result $800.00', exact: true })).toBeVisible();
     await expect(report.getByText('Outside selected week', { exact: true })).toHaveCount(0);
     await expect(report.getByText('Diesel: $100.00 · DEF: $20.00', { exact: false })).toBeVisible();
     await page.getByText('Saved Week', { exact: true }).click();
@@ -344,7 +355,7 @@ test('cloud-backed combined receipt survives cache removal and offline retry', a
     const user = { id: userId, aud: 'authenticated', role: 'authenticated', email: 'tester@example.invalid', app_metadata: { provider: 'email', providers: ['email'] }, user_metadata: {}, created_at: '2026-10-01T12:00:00Z' };
     const tables: Record<string, any[]> = { profiles: [], fixed_expenses: [], driver_details: [], trips: [], standalone_expenses: [] };
     let offline = false;
-    await page.route('https://dbsfitwopmekqvwuipxu.supabase.co/**', async route => {
+    await page.route('https://rigledger-test.supabase.co/**', async route => {
         const url = new URL(route.request().url());
         if (url.pathname.startsWith('/auth/')) return route.fulfill({ json: user });
         if (offline) return route.fulfill({ status: 503, json: { message: 'Test offline' } });
@@ -369,7 +380,7 @@ test('cloud-backed combined receipt survives cache removal and offline retry', a
     });
     await page.evaluate(({ user, userId }) => {
         const token = `${btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))}.${btoa(JSON.stringify({ sub: userId, role: 'authenticated', exp: 4102444800 }))}.test-signature`;
-        localStorage.setItem('sb-dbsfitwopmekqvwuipxu-auth-token', JSON.stringify({ access_token: token, refresh_token: 'test-refresh', expires_at: 4102444800, expires_in: 3600, token_type: 'bearer', user }));
+        localStorage.setItem('sb-rigledger-test-auth-token', JSON.stringify({ access_token: token, refresh_token: 'test-refresh', expires_at: 4102444800, expires_in: 3600, token_type: 'bearer', user }));
     }, { user, userId });
     await page.reload();
     await page.getByText('Profile', { exact: true }).last().click();
@@ -379,7 +390,8 @@ test('cloud-backed combined receipt survives cache removal and offline retry', a
     await openExpense(page);
     await page.getByText('Fuel', { exact: true }).click();
     await page.getByLabel('Expense amount', { exact: true }).fill('100');
-    await page.getByText('DEF included on this receipt', { exact: true }).click();
+    await page.getByText('Show fuel details / gallons / DEF', { exact: true }).click();
+    await page.getByText('Add DEF to diesel amount (diesel input excludes DEF)', { exact: true }).click();
     await page.getByLabel('DEF price per gallon', { exact: true }).fill('4');
     await page.getByLabel('DEF gallons', { exact: true }).fill('5');
     await page.getByLabel('Expense note').fill('Offline receipt');
@@ -416,7 +428,7 @@ test('profile and dark theme stay usable and show local-mode status', async ({ p
         data.state.appSettings.theme = 'dark'; localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
     });
     await page.goto('/');
-    await expect(page.getByText('Weekly Gross')).toBeVisible();
+    await expect(page.getByText('Driver earnings after deductions')).toBeVisible();
     await page.screenshot({ path: `test-results/${test.info().project.name}-dark-dashboard.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -471,4 +483,61 @@ test('feedback without a connected server does not pretend to deliver a message'
     await expect(page.getByText("Sending is temporarily unavailable. Your message hasn't been sent.")).toBeVisible();
     await expect(page.getByLabel('Message', { exact: true })).toHaveValue('Test feedback');
     await expect(page.getByText('Message sent. Thank you!')).toHaveCount(0);
+});
+
+test('calendar selection, previous-week expense editing and financial scope stay visible', async ({ page }) => {
+    await page.evaluate(() => {
+        const data = JSON.parse(localStorage.getItem('rigledger-expense-store')!);
+        const profile = { driverType: 'Company driver', companyName: 'Test fleet', workPeriodStart: 'M', compensationType: 'perMile', perMileAmount: .6 };
+        data.state.profile = profile;
+        data.state.trips = [{ id: 'pay', name: 'Payable miles test', date: '2026-10-06T12:00:00', grossPayMeaning: 'carrierRevenue', grossPay: 2000, totalMiles: 1200, payableMiles: 1000, compensationSnapshot: profile, expenses: [] }];
+        data.state.flexibleExpenses = [{ id: 'old', type: 'parking', amount: 25, description: 'Prior parking', date: '2026-09-30T12:00:00', calendarDate: '2026-09-30' }];
+        localStorage.setItem('rigledger-expense-store', JSON.stringify(data));
+    });
+    await page.reload();
+    const summary = page.getByLabel('Gross summary');
+    await expect(summary.getByText('$600.00', { exact: true }).first()).toBeVisible();
+    await page.screenshot({ path: `test-results/${test.info().project.name}-compensation.png` });
+    await page.getByText('Selected Trips', { exact: true }).click();
+    await page.getByText('Payable miles test', { exact: true }).click();
+    await expect(page.getByText(/Selected trips only; standalone expenses excluded/)).toBeVisible();
+    await page.getByLabel('Gross summary').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `test-results/${test.info().project.name}-selected-trips.png` });
+    await page.getByText('Weekly Overview', { exact: true }).click();
+    await page.getByRole('button', { name: 'Week 1 · Sep 28 – Oct 4, 2026', exact: true }).click();
+    await page.getByLabel('Edit Prior parking', { exact: true }).click();
+    await page.getByLabel('Expense amount', { exact: true }).fill('30');
+    await page.getByRole('button', { name: 'Choose expense date', exact: true }).click();
+    await page.getByRole('button', { name: '2026-09-29', exact: true }).click();
+    await expect(page.getByLabel('Expense date', { exact: true })).toHaveValue('2026-09-29');
+    await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    await expect(page).not.toHaveURL(/add-(expense|trip)/);
+    await expect(page.getByText('Prior parking', { exact: true })).toBeVisible();
+    await page.screenshot({ path: `test-results/${test.info().project.name}-historical-expenses.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('Lease setup retains pay rates and weekly lease through trip and dashboard', async ({ page }) => {
+    await page.getByText('Driver Setup', { exact: true }).click();
+    await page.getByText('Lease driver', { exact: true }).click();
+    await page.getByPlaceholder('e.g. Swift Transportation').fill('Lease test fleet');
+    await page.getByLabel('Per Mile Amount', { exact: true }).fill('0.60');
+    await page.getByLabel('Fixed Payment per Week', { exact: true }).fill('650');
+    await page.getByLabel('Fixed rates effective date', { exact: true }).fill('2026-10-05');
+    await page.getByText('Save Driver Setup', { exact: true }).click();
+    await expect(page).not.toHaveURL(/driver-setup/);
+    expect((await state(page)).profile).toMatchObject({ driverType: 'Lease driver', perMileAmount: .6 });
+    await page.getByText('History', { exact: true }).click();
+    await page.getByLabel('New trip', { exact: true }).click();
+    await page.getByPlaceholder("City where you're picking up").fill('Chicago');
+    await page.getByLabel('Gross pay', { exact: true }).fill('2000');
+    await page.getByLabel('Payable miles', { exact: true }).fill('1000');
+    await page.getByLabel('Total miles', { exact: true }).fill('1000');
+    await page.getByRole('button', { name: 'Create Trip', exact: true }).click();
+    await expect(page).not.toHaveURL(/add-trip/);
+    await page.getByText('Dashboard', { exact: true }).click();
+    await expect(page.getByLabel('Gross summary').getByText('-$50.00', { exact: true }).first()).toBeVisible();
+    const saved = await state(page);
+    expect(saved.fixedExpenses.rateHistory[0].rates.truckLease.fixedPaymentPerWeek).toBe(650);
+    expect(saved.trips[0].compensationSnapshot.perMileAmount).toBe(.6);
 });

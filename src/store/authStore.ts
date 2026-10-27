@@ -52,7 +52,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         if (get().loading) return 'Please wait for the current request.';
         set({ loading: true });
         try {
-            const { error } = await supabase.auth.signUp({ email, password });
+            const { error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: process.env.EXPO_PUBLIC_AUTH_REDIRECT_URL } });
             return error?.message ?? null;
         } catch { return 'Network unavailable. Please try again.'; }
         finally { set({ loading: false }); }
@@ -69,7 +69,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         if (get().loading) return 'Please wait for the current request.';
         set({ loading: true });
         try {
-            const { error } = await supabase.auth.resetPasswordForEmail(email);
+            const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: process.env.EXPO_PUBLIC_AUTH_REDIRECT_URL });
             return error?.message ?? null;
         } catch { return 'Network unavailable. Please try again.'; }
         finally { set({ loading: false }); }
