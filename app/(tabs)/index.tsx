@@ -14,6 +14,7 @@ import {
     ScrollView,
     StatusBar,
     StyleSheet,
+    TextInput,
     TouchableOpacity,
     useWindowDimensions,
 } from 'react-native';
@@ -468,6 +469,17 @@ export default function DashboardScreen() {
     const displayMiles = mode === 'trips'
         ? selectedTrips.reduce((s, t) => s + (t.totalMiles ?? 0), 0)
         : weekBd.totalMiles;
+    const [workDaysDraft, setWorkDaysDraft] = useState(String(workedDays));
+    React.useEffect(() => setWorkDaysDraft(String(workedDays)), [activeWeekKey, workedDays]);
+    const saveWorkedDays = (value: string) => {
+        const parsed = Number(value);
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed > 7) {
+            setWorkDaysDraft(String(workedDays));
+            return;
+        }
+        setWorkDaysDraft(String(parsed));
+        setWorkDaysWorked(activeWeekKey, parsed);
+    };
 
     const selectedPeriod = weekOptions.range(activeWeek);
     const periodTrips = mode === 'trips' ? selectedTrips : trips.filter(trip => inPeriod(ledgerDate(trip), selectedPeriod));
@@ -621,19 +633,18 @@ export default function DashboardScreen() {
                 {mode === 'week' && <AppView style={[s.workDaysControl, { backgroundColor: C.card, borderColor: C.border }]}>
                     <AppView style={s.workDaysRow}>
                         <AppText style={{ color: C.text, flex: 1, fontWeight: '600' }}>Days worked this week</AppText>
-                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Decrease days worked" disabled={workedDays <= 0}
-                            onPress={() => setWorkDaysWorked(activeWeekKey, workedDays - 1)} style={[s.workDaysButton, { borderColor: C.border, opacity: workedDays <= 0 ? 0.4 : 1 }]}>
-                            <Ionicons name="remove" size={18} color={C.text} />
-                        </TouchableOpacity>
-                        <AppText accessibilityLabel="Days worked this week count" style={{ color: C.orange, fontSize: 16, fontWeight: '800', minWidth: 44, textAlign: 'center' }}>{workedDays} / 7</AppText>
-                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Increase days worked" disabled={workedDays >= 7}
-                            onPress={() => setWorkDaysWorked(activeWeekKey, workedDays + 1)} style={[s.workDaysButton, { borderColor: C.border, opacity: workedDays >= 7 ? 0.4 : 1 }]}>
-                            <Ionicons name="add" size={18} color={C.text} />
-                        </TouchableOpacity>
+                        <TextInput
+                            accessibilityLabel="Days worked this week (0 to 7)"
+                            keyboardType="number-pad"
+                            maxLength={1}
+                            selectTextOnFocus
+                            value={workDaysDraft}
+                            onChangeText={setWorkDaysDraft}
+                            onEndEditing={event => saveWorkedDays(event.nativeEvent.text)}
+                            style={[s.workDaysInput, { color: C.orange, borderColor: C.border, backgroundColor: C.inputBg }]}
+                        />
+                        <AppText style={{ color: C.muted, fontSize: 13 }}>/ 7 days</AppText>
                     </AppView>
-                    {fixedExpenses.workDaysByWeek?.[activeWeekKey] == null && <TouchableOpacity accessibilityRole="button" onPress={() => setWorkDaysWorked(activeWeekKey, workedDays)} style={{ paddingTop: 8 }}>
-                        <AppText style={{ color: C.orange, fontSize: 12, fontWeight: '700' }}>Apply this count to fixed expenses</AppText>
-                    </TouchableOpacity>}
                     <AppText style={{ color: C.muted, fontSize: 11, marginTop: 6 }}>Fixed costs are prorated by this count. At 0 days, this week’s costs carry to the next week with work.</AppText>
                 </AppView>}
 
@@ -1289,14 +1300,7 @@ const s = StyleSheet.create({
         alignItems: 'center',
         gap: 10,
     },
-    workDaysButton: {
-        width: 34,
-        height: 34,
-        borderWidth: 1,
-        borderRadius: 10,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
+    workDaysInput: { width: 54, height: 40, borderWidth: 1, borderRadius: 10, textAlign: 'center', fontSize: 17, fontWeight: '800' },
 
     // ── Performance metrics ───────────────────────────────────────────────────
     metricsRow: {
