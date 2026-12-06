@@ -77,7 +77,7 @@ function HeroCard({
                     {driverType && <AppText style={[s.heroDriver, { color: C.muted }]}>{driverType}</AppText>}
                 </AppView>
             </AppView>
-            <AppText style={[s.heroAmount, { color: C.text }]}>{bd.incomeComplete ? fmt(net) : 'Incomplete income'}</AppText>
+            <AppText style={[s.heroAmount, { color: C.text }]}>{fmt(net)}</AppText>
             <AppText style={[s.heroTripNote, { color: C.muted }]}>{label}</AppText>
             <AppText style={{ color: C.muted, marginTop: 10 }}>{mode === 'trips' ? 'Selected trips only; standalone expenses excluded. Estimated fixed costs allocated by calendar day.' : 'Includes trip and standalone expenses, plus estimated fixed costs.'} This is not a bank balance.</AppText>
             {bd.warnings.map(warning => <AppText key={warning} style={{ color: C.muted, marginTop: 6 }}>{warning}</AppText>)}
@@ -473,7 +473,7 @@ export default function DashboardScreen() {
     React.useEffect(() => setWorkDaysDraft(String(workedDays)), [activeWeekKey, workedDays]);
     const saveWorkedDays = (value: string) => {
         const parsed = Number(value);
-        if (!Number.isInteger(parsed) || parsed < 0 || parsed > 7) {
+        if (!Number.isInteger(parsed) || parsed < 0) {
             setWorkDaysDraft(String(workedDays));
             return;
         }
@@ -643,7 +643,7 @@ export default function DashboardScreen() {
                             style={[s.workDaysInput, { color: C.orange, borderColor: C.border, backgroundColor: C.inputBg }]}
                         />
                     </AppView>
-                    <AppText style={{ color: C.muted, fontSize: 11, marginTop: 6 }}>Fixed costs are prorated by this count. At 0 days, this week’s costs carry to the next week with work.</AppText>
+                    <AppText style={{ color: C.muted, fontSize: 11, marginTop: 6 }}>Enter fixed amounts in Driver Setup; this count prorates those saved costs. At 0 days, this week’s costs carry to the next week with work.</AppText>
                 </AppView>}
 
                 {mode === 'week' && <AppView accessibilityLabel="Standalone Expenses" style={[s.expenseList, { backgroundColor: C.card, borderColor: C.border }]}>

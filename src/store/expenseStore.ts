@@ -223,7 +223,6 @@ function calcWeeklyFixedItemized(
     miles: number = 0,
     monthDays = 365.2425 / 12,
 ): FixedDeductionItems {
-    if (driverType === 'Company driver') return { dispatchFee: 0, cargoInsurance: 0, administrationFee: 0, ifta: 0, eld: 0, def: 0, truckLease: 0, trailerRent: 0 };
     const scale = days / 7;
     const weeklyScaled = (v: number) => v * scale;
 
@@ -320,7 +319,7 @@ export function calcDetailedPeriodAnalysis(
             deferred.ifta += daily.ifta;
             deferred.eld += daily.eld;
             deferred.trailerRent += daily.trailerRent;
-            if ((rates.driverType ?? profile?.driverType) !== 'Company driver') deferred.truckLease += Math.max(0, daily.truckLease - dayTrips.reduce((sum, trip) => sum + trip.totalMiles, 0) * rates.truckLease.perMilePayment);
+            deferred.truckLease += Math.max(0, daily.truckLease - dayTrips.reduce((sum, trip) => sum + trip.totalMiles, 0) * rates.truckLease.perMilePayment);
         }
         const previous = carryByWorkedWeek.get(targetWeek) ?? { dispatchFee: 0, cargoInsurance: 0, administrationFee: 0, ifta: 0, eld: 0, def: 0, truckLease: 0, trailerRent: 0 };
         for (const key of Object.keys(deferred) as (keyof FixedDeductionItems)[]) previous[key] += deferred[key];
@@ -345,9 +344,7 @@ export function calcDetailedPeriodAnalysis(
             items.ifta *= workdayFactor;
             items.eld *= workdayFactor;
             items.trailerRent *= workdayFactor;
-            if ((rates.driverType ?? profile?.driverType) !== 'Company driver') {
-                items.truckLease = (rates.truckLease.fixedPaymentPerWeek / 7) * workdayFactor + dayTrips.reduce((sum, t) => sum + t.totalMiles, 0) * rates.truckLease.perMilePayment;
-            }
+            items.truckLease = (rates.truckLease.fixedPaymentPerWeek / 7) * workdayFactor + dayTrips.reduce((sum, t) => sum + t.totalMiles, 0) * rates.truckLease.perMilePayment;
         }
         // An actual payment replaces the corresponding estimate in its assigned work week.
         const actual = applicable.filter(e => assignedExpenseWeek(e) === weekKey);
