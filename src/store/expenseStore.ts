@@ -485,7 +485,7 @@ export const useExpenseStore = create<ExpenseStore>()(
                 commit({ fixedExpenses: saved }, { type: 'upsert_fixed_expenses', payload: saved, timestamp: Date.now() });
             },
             setWorkDaysWorked: (weekStart, days) => {
-                if (!parseDate(weekStart) || !Number.isInteger(days) || days < 0 || days > 7) throw new Error('Worked days must be a whole number from 0 to 7.');
+                if (!parseDate(weekStart) || !Number.isInteger(days) || days < 0) throw new Error('Worked days must be a nonnegative whole number.');
                 const fixedExpenses = { ...get().fixedExpenses, workDaysByWeek: { ...get().fixedExpenses.workDaysByWeek, [weekStart]: days } };
                 commit({ fixedExpenses }, { type: 'upsert_fixed_expenses', payload: fixedExpenses, timestamp: Date.now() });
             },

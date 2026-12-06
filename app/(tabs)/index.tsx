@@ -446,7 +446,7 @@ export default function DashboardScreen() {
     const activeWeekRange = weekOptions.range(activeWeek);
     const activeWeekTrips = trips.filter(trip => inPeriod(ledgerDate(trip), activeWeekRange));
     const inferredWeekDays = new Set(activeWeekTrips.map(trip => localDate(new Date(ledgerDate(trip))))).size;
-    const workedDays = fixedExpenses.workDaysByWeek?.[activeWeekKey] ?? Math.min(7, inferredWeekDays);
+    const workedDays = fixedExpenses.workDaysByWeek?.[activeWeekKey] ?? inferredWeekDays;
 
     // For "Selected Trips" mode: analyse exactly the ticked trips (no date-range bleed)
     const selectedTrips = trips.filter((t) => selectedIds.has(t.id));
@@ -464,7 +464,7 @@ export default function DashboardScreen() {
     const displayNet = mode === 'trips' && tripAnalysis ? tripAnalysis.netTakeHome : weekBd.netIncome;
     const displayCarriedForward = mode === 'trips' && tripAnalysis ? tripAnalysis.carriedForwardTotal : weekBd.carriedForwardTotal;
     const displayWorkedDays = mode === 'trips'
-        ? Math.min(7, new Set(selectedTrips.map(trip => localDate(new Date(ledgerDate(trip))))).size)
+        ? new Set(selectedTrips.map(trip => localDate(new Date(ledgerDate(trip))))).size
         : workedDays;
     const displayMiles = mode === 'trips'
         ? selectedTrips.reduce((s, t) => s + (t.totalMiles ?? 0), 0)
@@ -634,16 +634,14 @@ export default function DashboardScreen() {
                     <AppView style={s.workDaysRow}>
                         <AppText style={{ color: C.text, flex: 1, fontWeight: '600' }}>Days worked this week</AppText>
                         <TextInput
-                            accessibilityLabel="Days worked this week (0 to 7)"
+                            accessibilityLabel="Days worked this week"
                             keyboardType="number-pad"
-                            maxLength={1}
                             selectTextOnFocus
                             value={workDaysDraft}
                             onChangeText={setWorkDaysDraft}
                             onEndEditing={event => saveWorkedDays(event.nativeEvent.text)}
                             style={[s.workDaysInput, { color: C.orange, borderColor: C.border, backgroundColor: C.inputBg }]}
                         />
-                        <AppText style={{ color: C.muted, fontSize: 13 }}>/ 7 days</AppText>
                     </AppView>
                     <AppText style={{ color: C.muted, fontSize: 11, marginTop: 6 }}>Fixed costs are prorated by this count. At 0 days, this week’s costs carry to the next week with work.</AppText>
                 </AppView>}
@@ -1300,7 +1298,7 @@ const s = StyleSheet.create({
         alignItems: 'center',
         gap: 10,
     },
-    workDaysInput: { width: 54, height: 40, borderWidth: 1, borderRadius: 10, textAlign: 'center', fontSize: 17, fontWeight: '800' },
+    workDaysInput: { width: 84, height: 40, borderWidth: 1, borderRadius: 10, textAlign: 'center', fontSize: 17, fontWeight: '800' },
 
     // ── Performance metrics ───────────────────────────────────────────────────
     metricsRow: {
