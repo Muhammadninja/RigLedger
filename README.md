@@ -72,6 +72,9 @@ legacy amounts are preserved; missing income is shown as incomplete.
 Fixed rates have effective dates. Monthly estimates allocate by actual calendar
 month; undated legacy rates are disclosed and excluded. Actual matched payments
 replace the corresponding weekly estimate. Fuel/DEF receipts count once.
+Weekly worked-day counts prorate fixed estimates. Weeks marked as not worked
+carry fixed estimates and logged expenses into the next worked week; rate
+changes apply prospectively and do not rewrite past trips.
 Company business expenses do not automatically reduce driver earnings. Tax
 reserves are user estimates. See the complete [financial contract](docs/BACKEND.md).
 

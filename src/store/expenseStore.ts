@@ -65,6 +65,7 @@ export interface WeeklyBreakdown {
     fixedDeductions: number;
     tripExpenseDeductions: number;
     flexibleDeductions: number;
+    carriedForwardTotal: number;
     totalDeductions: number;
     netIncome: number;
     weeklyTripCount: number;
@@ -89,6 +90,7 @@ export interface DetailedPeriodAnalysis {
     itemizedFixed: FixedDeductionItems;
     fixedTotal: number;
     variableTotal: number;
+    carriedForwardTotal: number;
     totalDeductions: number;
     netTakeHome: number;
     /** Tax rate sourced from driver profile (0 if not configured). */
@@ -151,6 +153,7 @@ interface ExpenseStore {
 
     // ── Fixed expenses ───────────────────────────────────────────────────────
     setFixedExpenses: (expenses: FixedExpenses, effectiveFrom?: string) => void;
+    setWorkDaysWorked: (weekStart: string, days: number) => void;
 
     // ── Global flexible expenses (dashboard) ─────────────────────────────────
     addFlexibleExpense: (expense: Omit<FlexibleExpense, 'id'>) => void;
@@ -252,6 +255,8 @@ export function calcDetailedPeriodAnalysis(
     flexibleExpenses: FlexibleExpense[],
     since: Date,
     until: Date,
+    workCalendarTrips: Trip[] = trips,
+    workCalendarExpenses: FlexibleExpense[] = flexibleExpenses,
 ): DetailedPeriodAnalysis {
     const periodTrips = trips.filter((t) => {
         const d = new Date(ledgerDate(t));
@@ -264,32 +269,103 @@ export function calcDetailedPeriodAnalysis(
     // Inclusive calendar dates drive estimated fixed-cost allocations.
     const days = calendarDays(since, until);
 
-    const expenses = uniqueExpenses(periodTrips, flexibleExpenses.filter(e => { const d = new Date(ledgerDate(e)); return d >= since && d <= until; }));
-    const applicable = expenses.filter(e => applicableExpense(e, profile));
+    const workStart = profile?.workPeriodStart ?? 'M';
+    const weekKeyForDate = (date: Date) => localDate(computeWorkWeekStart(workStart, date));
+    const tripWeekKeys = new Set(workCalendarTrips.map(trip => weekKeyForDate(new Date(ledgerDate(trip)))));
+    const positiveWorkedWeekKeys = new Set([
+        ...tripWeekKeys,
+        ...Object.entries(fixed.workDaysByWeek ?? {}).filter(([, count]) => count > 0).map(([weekKey]) => weekKey),
+    ]);
+    const nextWorkedWeek = (sourceWeek: string) => [...positiveWorkedWeekKeys]
+        .filter(weekKey => weekKey > sourceWeek && fixed.workDaysByWeek?.[weekKey] !== 0)
+        .sort()[0];
+    const assignedExpenseWeek = (expense: FlexibleExpense) => {
+        const sourceWeek = weekKeyForDate(new Date(ledgerDate(expense)));
+        return fixed.workDaysByWeek?.[sourceWeek] === 0 ? nextWorkedWeek(sourceWeek) : sourceWeek;
+    };
+    const weekIntersectsPeriod = (weekKey: string) => {
+        const start = new Date(`${weekKey}T00:00:00`);
+        const end = new Date(start);
+        end.setDate(end.getDate() + 7);
+        return start <= until && end > since;
+    };
+    const allApplicableExpenses = uniqueExpenses(workCalendarTrips, workCalendarExpenses).filter(e => applicableExpense(e, profile));
+    const applicable = allApplicableExpenses
+        .filter(e => { const assignedWeek = assignedExpenseWeek(e); return Boolean(assignedWeek && weekIntersectsPeriod(assignedWeek)); });
     const warnings = [...income.warnings];
     const itemizedFixed: FixedDeductionItems = { dispatchFee: 0, cargoInsurance: 0, administrationFee: 0, ifta: 0, eld: 0, def: 0, truckLease: 0, trailerRent: 0 };
     const history = fixed.rateHistory;
+    const carryByWorkedWeek = new Map<string, FixedDeductionItems>();
+    for (const [sourceWeek, workedDays] of Object.entries(fixed.workDaysByWeek ?? {})) {
+        if (workedDays !== 0) continue;
+        const targetWeek = nextWorkedWeek(sourceWeek);
+        if (!targetWeek || !weekIntersectsPeriod(targetWeek)) continue;
+        const sourceStart = new Date(`${sourceWeek}T00:00:00`);
+        const deferred: FixedDeductionItems = { dispatchFee: 0, cargoInsurance: 0, administrationFee: 0, ifta: 0, eld: 0, def: 0, truckLease: 0, trailerRent: 0 };
+        const sourceActuals = allApplicableExpenses.filter(expense => weekKeyForDate(new Date(ledgerDate(expense))) === sourceWeek);
+        for (let offset = 0; offset < 7; offset++) {
+            const date = new Date(sourceStart);
+            date.setDate(sourceStart.getDate() + offset);
+            const key = localDate(date);
+            const rates = history?.filter(v => v.effectiveFrom <= key).sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0]?.rates;
+            if (!rates) continue;
+            const dayTrips = workCalendarTrips.filter(trip => localDate(new Date(ledgerDate(trip))) === key);
+            const daily = calcWeeklyFixedItemized(rates, 0, rates.driverType ?? profile?.driverType, 1, dayTrips.reduce((sum, trip) => sum + trip.totalMiles, 0), new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate());
+            for (const expense of sourceActuals) {
+                const replaces = expense.replacesFixedCost ?? (expense.type === 'lease' ? 'truckLease' : expense.type === 'insurance' ? 'cargoInsurance' : undefined);
+                if (replaces) daily[replaces] = 0;
+            }
+            deferred.cargoInsurance += daily.cargoInsurance;
+            deferred.administrationFee += daily.administrationFee;
+            deferred.ifta += daily.ifta;
+            deferred.eld += daily.eld;
+            deferred.trailerRent += daily.trailerRent;
+            if ((rates.driverType ?? profile?.driverType) !== 'Company driver') deferred.truckLease += Math.max(0, daily.truckLease - dayTrips.reduce((sum, trip) => sum + trip.totalMiles, 0) * rates.truckLease.perMilePayment);
+        }
+        const previous = carryByWorkedWeek.get(targetWeek) ?? { dispatchFee: 0, cargoInsurance: 0, administrationFee: 0, ifta: 0, eld: 0, def: 0, truckLease: 0, trailerRent: 0 };
+        for (const key of Object.keys(deferred) as (keyof FixedDeductionItems)[]) previous[key] += deferred[key];
+        carryByWorkedWeek.set(targetWeek, previous);
+    }
     // Unknown historical rates are excluded and disclosed, never invented.
     for (let date = new Date(since.getFullYear(), since.getMonth(), since.getDate()); date <= until; date.setDate(date.getDate() + 1)) {
         const key = localDate(date);
         const rates = history?.filter(v => v.effectiveFrom <= key).sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0]?.rates;
         if (!rates) { if (profile?.driverType !== 'Company driver') warnings.push('Fixed rates unavailable for some dates; legacy settings preserved but excluded until explicitly dated.'); continue; }
+        const weekKey = weekKeyForDate(date);
+        const workedDays = fixed.workDaysByWeek?.[weekKey];
+        if (workedDays === 0) continue;
         const dayTrips = periodTrips.filter(t => localDate(new Date(ledgerDate(t))) === key);
         const dayRevenue = incomeSummary(dayTrips, profile).carrierRevenue;
         if (rates.dispatchFeePercentage > 0 && (rates.driverType ?? profile?.driverType) !== 'Company driver' && dayTrips.some(t => t.grossPayMeaning !== 'carrierRevenue' || t.grossPay == null)) warnings.push('Dispatch estimate incomplete: carrier revenue is missing for some trips.');
         const items = calcWeeklyFixedItemized(rates, dayRevenue, rates.driverType ?? profile?.driverType, 1, dayTrips.reduce((sum, t) => sum + t.totalMiles, 0), new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate());
+        if (workedDays != null && workedDays > 0) {
+            const workdayFactor = workedDays / 7;
+            items.cargoInsurance *= workdayFactor;
+            items.administrationFee *= workdayFactor;
+            items.ifta *= workdayFactor;
+            items.eld *= workdayFactor;
+            items.trailerRent *= workdayFactor;
+            if ((rates.driverType ?? profile?.driverType) !== 'Company driver') {
+                items.truckLease = (rates.truckLease.fixedPaymentPerWeek / 7) * workdayFactor + dayTrips.reduce((sum, t) => sum + t.totalMiles, 0) * rates.truckLease.perMilePayment;
+            }
+        }
         // An actual payment replaces the corresponding estimate in its assigned work week.
-        const week = computeWorkWeekStart(profile?.workPeriodStart ?? 'M', date).getTime();
-        const actual = applicable.filter(e => computeWorkWeekStart(profile?.workPeriodStart ?? 'M', new Date(ledgerDate(e))).getTime() === week);
+        const actual = applicable.filter(e => assignedExpenseWeek(e) === weekKey);
         for (const expense of actual) {
             const key = expense.replacesFixedCost ?? (expense.type === 'lease' ? 'truckLease' : expense.type === 'insurance' ? 'cargoInsurance' : undefined);
             if (key) items[key] = 0;
         }
         for (const k of Object.keys(items) as (keyof FixedDeductionItems)[]) itemizedFixed[k] += items[k];
     }
+    for (const carry of carryByWorkedWeek.values()) {
+        for (const key of Object.keys(carry) as (keyof FixedDeductionItems)[]) itemizedFixed[key] += carry[key];
+    }
     for (const k of Object.keys(itemizedFixed) as (keyof FixedDeductionItems)[]) itemizedFixed[k] = money(itemizedFixed[k]);
     const fixedTotal = sumMoney(Object.values(itemizedFixed));
     const variableTotal = sumMoney(applicable.map(e => e.amount));
+    const carriedFixedTotal = sumMoney([...carryByWorkedWeek.values()].flatMap(carry => Object.values(carry)));
+    const carriedExpenseTotal = sumMoney(applicable.filter(expense => assignedExpenseWeek(expense) !== weekKeyForDate(new Date(ledgerDate(expense)))).map(expense => expense.amount));
+    const carriedForwardTotal = sumMoney([carriedFixedTotal, carriedExpenseTotal]);
     const totalDeductions = sumMoney([fixedTotal, variableTotal]);
     const netTakeHome = money(grossTotal - totalDeductions);
 
@@ -310,6 +386,7 @@ export function calcDetailedPeriodAnalysis(
         itemizedFixed,
         fixedTotal,
         variableTotal,
+        carriedForwardTotal,
         totalDeductions,
         netTakeHome,
         taxEstimateRate,
@@ -400,11 +477,17 @@ export const useExpenseStore = create<ExpenseStore>()(
             setDriverInfo: (info) => commit({ driverInfo: info }, { type: 'upsert_driver_info', payload: info, timestamp: Date.now() }),
             setFixedExpenses: (expenses, effectiveFrom = localDate()) => {
                 if (!parseDate(effectiveFrom)) throw new Error('Invalid effective date.');
-                const { rateHistory: _ignored, ...inputRates } = expenses;
+                if (effectiveFrom < localDate()) throw new Error('Fixed rate changes can only apply today or in the future.');
+                const { rateHistory: _ignored, workDaysByWeek: _workDays, ...inputRates } = expenses;
                 const rates = { ...inputRates, driverType: get().profile?.driverType };
                 const today = effectiveFrom;
-                const saved = { ...rates, rateHistory: [...(get().fixedExpenses.rateHistory ?? []).filter(v => v.effectiveFrom !== today), { effectiveFrom: today, rates }] };
+                const saved = { ...rates, workDaysByWeek: get().fixedExpenses.workDaysByWeek, rateHistory: [...(get().fixedExpenses.rateHistory ?? []).filter(v => v.effectiveFrom !== today), { effectiveFrom: today, rates }] };
                 commit({ fixedExpenses: saved }, { type: 'upsert_fixed_expenses', payload: saved, timestamp: Date.now() });
+            },
+            setWorkDaysWorked: (weekStart, days) => {
+                if (!parseDate(weekStart) || !Number.isInteger(days) || days < 0 || days > 7) throw new Error('Worked days must be a whole number from 0 to 7.');
+                const fixedExpenses = { ...get().fixedExpenses, workDaysByWeek: { ...get().fixedExpenses.workDaysByWeek, [weekStart]: days } };
+                commit({ fixedExpenses }, { type: 'upsert_fixed_expenses', payload: fixedExpenses, timestamp: Date.now() });
             },
             addFlexibleExpense: (expense) => {
                 const saved = { ...expense, driverTypeAtEntry: expense.driverTypeAtEntry ?? get().profile?.driverType, id: genId() };
@@ -652,6 +735,7 @@ export const useExpenseStore = create<ExpenseStore>()(
                     payableMiles: analysis.payableMiles, incomeComplete: analysis.incomeComplete, warnings: analysis.warnings,
                     grossIncome: analysis.grossTotal, fixedDeductions: analysis.fixedTotal,
                     tripExpenseDeductions, flexibleDeductions: money(analysis.variableTotal - tripExpenseDeductions),
+                    carriedForwardTotal: analysis.carriedForwardTotal,
                     totalDeductions: analysis.totalDeductions, netIncome: analysis.netTakeHome,
                     weeklyTripCount: weekTrips.length, fixedItems: analysis.itemizedFixed, days: 7,
                     totalMiles: weekTrips.reduce((sum, t) => sum + t.totalMiles, 0),

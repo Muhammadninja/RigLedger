@@ -69,6 +69,8 @@ export interface TruckLease {
 /** All amounts are in USD. Frequencies noted in comments. */
 export interface FixedExpenses {
     driverType?: DriverType;
+    /** Explicit worked-day count by work-week start date (YYYY-MM-DD). */
+    workDaysByWeek?: Record<string, number>;
     rateHistory?: { effectiveFrom: string; rates: Omit<FixedExpenses, 'rateHistory'> }[];
     dispatchFeePercentage: number;    // % of gross income
     cargoInsurance: CargoInsurance;   // weekly or monthly

@@ -174,7 +174,8 @@ function BreakdownCard({
     flexExpenses,
     fuelTotal,
     netIncome,
-    days,
+    carriedForwardTotal,
+    workedDays,
     C,
 }: {
     gross: number;
@@ -184,27 +185,27 @@ function BreakdownCard({
     flexExpenses: number;
     fuelTotal: number;
     netIncome: number;
-    days: number;
+    carriedForwardTotal: number;
+    workedDays: number;
     C: AppColors;
 }) {
     const otherExpenses = money(tripExpenses + flexExpenses - fuelTotal);
-    const isPartialWeek = days < 7;
-
     return (
         <AppView style={[s.breakdownCard, { backgroundColor: C.card, borderColor: C.border }]}>
             <AppView style={s.breakdownHeader}>
                 <Ionicons name="git-merge-outline" size={16} color={C.orange} />
                 <AppText style={[s.breakdownTitle, { color: C.text }]}>Profit Waterfall</AppText>
-                {isPartialWeek && (
-                    <AppView style={[s.daysPill, { backgroundColor: C.orangeFaint }]}>
-                        <AppText style={[s.daysPillText, { color: C.orange }]}>
-                            {days}d of 7
-                        </AppText>
-                    </AppView>
-                )}
+                <AppView style={[s.daysPill, { backgroundColor: C.orangeFaint }]}>
+                    <AppText style={[s.daysPillText, { color: C.orange }]}>
+                        {workedDays} {workedDays === 1 ? 'day' : 'days'} worked
+                    </AppText>
+                </AppView>
             </AppView>
 
             {/* Gross income anchor */}
+            {carriedForwardTotal > 0 && <AppText style={{ color: C.orange, fontSize: 11, paddingHorizontal: 16, paddingTop: 8 }}>
+                Includes {fmtDec(carriedForwardTotal)} carried from unworked weeks
+            </AppText>}
             <AppView style={[s.breakdownDivider, { backgroundColor: C.border }]} />
             <AppView style={s.wfGrossRow}>
                 <AppText style={[s.wfGrossLabel, { color: C.muted }]}>Income before deductions</AppText>
@@ -403,7 +404,7 @@ export default function DashboardScreen() {
     const storageError = useStorageHealth(s => s.error);
     const { C } = useAppTheme();
     const {
-        profile, flexibleExpenses, trips, lastWeekStartEpoch,
+        profile, flexibleExpenses, trips, lastWeekStartEpoch, fixedExpenses, setWorkDaysWorked,
         removeFlexibleExpense, getWeeklyBreakdown, syncError, syncQueue, processSyncQueue,
         getAnalysisForTrips, checkWeekRollover, getDaysUntilReset,
     } = useExpenseStore();
@@ -440,6 +441,11 @@ export default function DashboardScreen() {
 
     // ── Data for current view ─────────────────────────────────────────────────
     const weekBd = getWeeklyBreakdown(new Date(activeWeek));
+    const activeWeekKey = localDate(new Date(activeWeek));
+    const activeWeekRange = weekOptions.range(activeWeek);
+    const activeWeekTrips = trips.filter(trip => inPeriod(ledgerDate(trip), activeWeekRange));
+    const inferredWeekDays = new Set(activeWeekTrips.map(trip => localDate(new Date(ledgerDate(trip))))).size;
+    const workedDays = fixedExpenses.workDaysByWeek?.[activeWeekKey] ?? Math.min(7, inferredWeekDays);
 
     // For "Selected Trips" mode: analyse exactly the ticked trips (no date-range bleed)
     const selectedTrips = trips.filter((t) => selectedIds.has(t.id));
@@ -455,9 +461,10 @@ export default function DashboardScreen() {
     const displayTripExp = mode === 'trips' && tripAnalysis ? tripAnalysis.variableTotal : weekBd.tripExpenseDeductions;
     const displayFlexExp = mode === 'trips' ? 0 : weekBd.flexibleDeductions;
     const displayNet = mode === 'trips' && tripAnalysis ? tripAnalysis.netTakeHome : weekBd.netIncome;
-    const displayDays = mode === 'trips' && tripAnalysis
-        ? Math.max(1, Math.ceil(tripAnalysis.days))
-        : weekBd.days;
+    const displayCarriedForward = mode === 'trips' && tripAnalysis ? tripAnalysis.carriedForwardTotal : weekBd.carriedForwardTotal;
+    const displayWorkedDays = mode === 'trips'
+        ? Math.min(7, new Set(selectedTrips.map(trip => localDate(new Date(ledgerDate(trip))))).size)
+        : workedDays;
     const displayMiles = mode === 'trips'
         ? selectedTrips.reduce((s, t) => s + (t.totalMiles ?? 0), 0)
         : weekBd.totalMiles;
@@ -586,7 +593,8 @@ export default function DashboardScreen() {
                             flexExpenses={displayFlexExp}
                             fuelTotal={displayFuel}
                             netIncome={displayNet}
-                            days={displayDays}
+                            carriedForwardTotal={displayCarriedForward}
+                            workedDays={displayWorkedDays}
                         />
                         </AppView>
                     </AppView>
@@ -605,9 +613,29 @@ export default function DashboardScreen() {
                         <AppText style={[s.driverSetupSub, { color: C.muted }]}>
                             {profile ? 'Update your pay structure & fixed costs' : 'Set up rates, deductions & company info'}
                         </AppText>
+                        <AppText style={{ color: C.orange, fontSize: 12, marginTop: 4 }}>{workedDays} {workedDays === 1 ? 'day' : 'days'} worked · {weekLabel(activeWeek)}</AppText>
                     </AppView>
                     <Ionicons name="chevron-forward" size={18} color={C.faint} />
                 </TouchableOpacity>
+
+                {mode === 'week' && <AppView style={[s.workDaysControl, { backgroundColor: C.card, borderColor: C.border }]}>
+                    <AppView style={s.workDaysRow}>
+                        <AppText style={{ color: C.text, flex: 1, fontWeight: '600' }}>Days worked this week</AppText>
+                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Decrease days worked" disabled={workedDays <= 0}
+                            onPress={() => setWorkDaysWorked(activeWeekKey, workedDays - 1)} style={[s.workDaysButton, { borderColor: C.border, opacity: workedDays <= 0 ? 0.4 : 1 }]}>
+                            <Ionicons name="remove" size={18} color={C.text} />
+                        </TouchableOpacity>
+                        <AppText accessibilityLabel="Days worked this week count" style={{ color: C.orange, fontSize: 16, fontWeight: '800', minWidth: 44, textAlign: 'center' }}>{workedDays} / 7</AppText>
+                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Increase days worked" disabled={workedDays >= 7}
+                            onPress={() => setWorkDaysWorked(activeWeekKey, workedDays + 1)} style={[s.workDaysButton, { borderColor: C.border, opacity: workedDays >= 7 ? 0.4 : 1 }]}>
+                            <Ionicons name="add" size={18} color={C.text} />
+                        </TouchableOpacity>
+                    </AppView>
+                    {fixedExpenses.workDaysByWeek?.[activeWeekKey] == null && <TouchableOpacity accessibilityRole="button" onPress={() => setWorkDaysWorked(activeWeekKey, workedDays)} style={{ paddingTop: 8 }}>
+                        <AppText style={{ color: C.orange, fontSize: 12, fontWeight: '700' }}>Apply this count to fixed expenses</AppText>
+                    </TouchableOpacity>}
+                    <AppText style={{ color: C.muted, fontSize: 11, marginTop: 6 }}>Fixed costs are prorated by this count. At 0 days, this week’s costs carry to the next week with work.</AppText>
+                </AppView>}
 
                 {mode === 'week' && <AppView accessibilityLabel="Standalone Expenses" style={[s.expenseList, { backgroundColor: C.card, borderColor: C.border }]}>
                     <AppView style={s.ledgerHeader}>
@@ -1247,6 +1275,27 @@ const s = StyleSheet.create({
     daysPillText: {
         fontSize: 11,
         fontWeight: '700',
+    },
+    workDaysControl: {
+        borderWidth: 1,
+        borderRadius: 14,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        marginTop: 8,
+        marginBottom: 16,
+    },
+    workDaysRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    workDaysButton: {
+        width: 34,
+        height: 34,
+        borderWidth: 1,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
 
     // ── Performance metrics ───────────────────────────────────────────────────

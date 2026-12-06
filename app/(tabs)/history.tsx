@@ -506,7 +506,7 @@ function TaxStatementSheet({
         : selectedPeriod === 'last-month' ? { since: new Date(now.getFullYear(), now.getMonth() - 1, 1), until: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999) }
         : { since: new Date(now.getFullYear(), now.getMonth(), 1), until: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999) };
     const periodStandalone = flexibleExpenses.filter(row => inPeriod(ledgerDate(row), reportPeriod));
-    const analysis = calcDetailedPeriodAnalysis(periodTrips, profile ?? null, fixedExpenses, periodStandalone, reportPeriod.since, reportPeriod.until);
+    const analysis = calcDetailedPeriodAnalysis(periodTrips, profile ?? null, fixedExpenses, periodStandalone, reportPeriod.since, reportPeriod.until, trips, flexibleExpenses);
     const gross = analysis.grossTotal;
     const expenses = analysis.totalDeductions;
     const fixedLabels: Record<string, string> = { dispatchFee: 'Dispatch Fee', cargoInsurance: 'Cargo Insurance', administrationFee: 'Administration Fee', ifta: 'IFTA', eld: 'ELD', def: 'DEF', truckLease: 'Truck Lease', trailerRent: 'Trailer Rent' };
@@ -790,7 +790,7 @@ export default function HistoryScreen() {
         : allRecordsPeriod(trips, flexibleExpenses);
     const visibleStandalone = flexibleExpenses.filter(row => inPeriod(ledgerDate(row), currentPeriod) && (!searchText.trim() || `${row.description} ${row.fuelType ?? row.type}`.toLowerCase().includes(searchText.trim().toLowerCase())));
     const selectedWeekStart = filterMode === 'this-week' || filterMode === 'last-week' || (filterMode === 'calendar' && calWeekStart) ? localDate(currentPeriod.since) : undefined;
-    const historyAnalysis = calcDetailedPeriodAnalysis(visibleTrips, profile, fixedExpenses, visibleStandalone, currentPeriod.since, currentPeriod.until);
+    const historyAnalysis = calcDetailedPeriodAnalysis(visibleTrips, profile, fixedExpenses, visibleStandalone, currentPeriod.since, currentPeriod.until, trips, flexibleExpenses);
     const filteredGross = historyAnalysis.grossTotal;
     const filteredExpenses = historyAnalysis.totalDeductions;
 

@@ -213,6 +213,7 @@ export default function DriverSetupModal() {
 
     async function handleSave() {
         if (!parseDate(effectiveFrom)) { Alert.alert('Invalid date', 'Enter a valid fixed-rate effective date.'); return; }
+        if (effectiveFrom < localDate()) { Alert.alert('Past date not allowed', 'Rate changes apply today or later so past trip history keeps its saved rates.'); return; }
         const values = [grossWeeklyIncome, perMileAmount, percentageFromGross, dispatchFee, cargoInsurance, adminFee, ifta, def, eld, trailerAmount, truckFixed, truckPerMile];
         if (values.some(value => value.trim() && !Number.isFinite(parseNumber(value, 3)))) {
             notify('Invalid value', 'Enter nonnegative numbers; use a dot for decimals.'); return;
@@ -382,8 +383,8 @@ export default function DriverSetupModal() {
                     </>
                 )}
 
-                <AppText style={{ marginVertical: 16 }}>Fixed rates use the effective date below. Backdating is an explicit recalculation of past fixed costs; no historical rate is inferred. Existing trip compensation snapshots are retained. Fixed costs are estimates; fuel and DEF use actual receipts. Undated legacy fixed settings are excluded from historical totals. Changing the date can change past estimates. Review your exported backup first.</AppText>
-                <AppText>Fixed rates effective from (backdating recalculates history)</AppText>
+                <AppText style={{ marginVertical: 16 }}>Fixed rates use the effective date below. Rate changes apply only to trips dated on or after that date; past trip history keeps its saved rates. Fixed costs are estimates; fuel and DEF use actual receipts. Undated legacy fixed settings are excluded from historical totals.</AppText>
+                <AppText>Fixed rates effective from (today or a future date)</AppText>
                 <CalendarDateField label="Fixed rates effective date" value={effectiveFrom} onChange={setEffectiveFrom} />
                 {/* ── Save ────────────────────────────────────────────── */}
                 <TouchableOpacity
