@@ -642,6 +642,15 @@ export default function DashboardScreen() {
                             onEndEditing={event => saveWorkedDays(event.nativeEvent.text)}
                             style={[s.workDaysInput, { color: C.orange, borderColor: C.border, backgroundColor: C.inputBg }]}
                         />
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel="Save days worked"
+                            onPress={() => saveWorkedDays(workDaysDraft)}
+                            activeOpacity={0.8}
+                            style={[s.workDaysSave, { backgroundColor: C.orange }]}
+                        >
+                            <AppText style={s.workDaysSaveText}>Save</AppText>
+                        </TouchableOpacity>
                     </AppView>
                     <AppText style={{ color: C.muted, fontSize: 11, marginTop: 6 }}>Enter fixed amounts in Driver Setup; this count prorates those saved costs. At 0 days, this week’s costs carry to the next week with work.</AppText>
                 </AppView>}
@@ -1299,6 +1308,8 @@ const s = StyleSheet.create({
         gap: 10,
     },
     workDaysInput: { width: 84, height: 40, borderWidth: 1, borderRadius: 10, textAlign: 'center', fontSize: 17, fontWeight: '800' },
+    workDaysSave: { minHeight: 40, paddingHorizontal: 16, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    workDaysSaveText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 
     // ── Performance metrics ───────────────────────────────────────────────────
     metricsRow: {
